@@ -1,7 +1,8 @@
 import React, { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
-import { ActivityIndicator, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import { WebView } from 'react-native-webview';
 import projection from './mapProjection';
+import { INTERNET_RADIUS_METERS } from './model';
 
 const { clamp, zoomForRegion } = projection;
 const STYLE_URL = { light: 'https://tiles.openfreemap.org/styles/positron', dark: 'https://tiles.openfreemap.org/styles/dark' };
@@ -37,11 +38,11 @@ var styleUrl=${JSON.stringify(dark ? STYLE_URL.dark : STYLE_URL.light)};
 var map=new maplibregl.Map({container:"map",style:styleUrl,center:[${longitude},${latitude}],zoom:${zoom},
   attributionControl:false,dragRotate:false,touchPitch:false,scrollZoom:${interactive},dragPan:${interactive},
   doubleClickZoom:${interactive},touchZoomRotate:${interactive}});
-var ready=false,markers=[],userMarker=null,selectionMarker=null,payload={places:[],selected:null,position:null,marker:null,dark:${dark ? 'true' : 'false'}};
+var ready=false,markers=[],userMarker=null,selectionMarker=null,payload={places:[],selected:null,position:null,radius:${INTERNET_RADIUS_METERS},marker:null,dark:${dark ? 'true' : 'false'}};
 function circle(center,radius){var coords=[];for(var i=0;i<=64;i++){var angle=i*360/64*Math.PI/180,lat=center.latitude,latRad=lat*Math.PI/180;
 var dLat=radius/111320, dLon=radius/(111320*Math.max(.15,Math.cos(latRad)));coords.push([center.longitude+dLon*Math.cos(angle),lat+dLat*Math.sin(angle)])}
 return {type:"Feature",properties:{},geometry:{type:"Polygon",coordinates:[coords]}}}
-function syncRadius(){if(!ready)return;var feature=payload.position?circle(payload.position,10):{type:"FeatureCollection",features:[]};
+function syncRadius(){if(!ready)return;var feature=payload.position?circle(payload.position,payload.radius||${INTERNET_RADIUS_METERS}):{type:"FeatureCollection",features:[]};
 var source=map.getSource("komment-radius");if(source)source.setData(feature);else{map.addSource("komment-radius",{type:"geojson",data:feature});
 map.addLayer({id:"komment-radius-fill",type:"fill",source:"komment-radius",paint:{"fill-color":"#6842DB","fill-opacity":0.16}});
 map.addLayer({id:"komment-radius-line",type:"line",source:"komment-radius",paint:{"line-color":"#6842DB","line-width":2}})}}
@@ -69,7 +70,7 @@ window.__kommentMap={apply:apply};
 }
 
 const LiveMap = forwardRef(function LiveMap({
-  initialRegion, places = [], selected, position, marker, onSelect, onMapPress, style, interactive = true, dark,
+  initialRegion, places = [], selected, position, radius = INTERNET_RADIUS_METERS, marker, onSelect, onMapPress, style, interactive = true, dark,
 }, ref) {
   const web = useRef(null);
   const startRegion = useRef(initialRegion || {
@@ -95,8 +96,8 @@ const LiveMap = forwardRef(function LiveMap({
     if (!loaded) return;
     send({ type: 'update', places: places.map(p => ({
       id: p.id, title: p.latest?.title || p.title || 'Conversation', point: p.point,
-    })), selected, position: position || null, marker: marker || null, dark });
-  }, [loaded, places, selected, position, marker, dark]);
+    })), selected, position: position || null, radius, marker: marker || null, dark });
+  }, [loaded, places, selected, position, radius, marker, dark]);
   useEffect(() => {
     if (loaded || failed) return;
     const timeout = setTimeout(() => setFailed(true), 25000);
@@ -138,9 +139,16 @@ const LiveMap = forwardRef(function LiveMap({
       <Text style={s.noticeText}>Check your internet connection and try again.</Text>
       <Pressable onPress={start} style={s.retry}><Text style={s.retryText}>Retry map</Text></Pressable>
     </View>}
-    <Pressable accessibilityRole="link" onPress={() => Linking.openURL('https://openfreemap.org/')}
-      style={s.credit}>
-      <Text style={s.creditText}>OpenFreeMap · © OpenMapTiles · © OpenStreetMap</Text>
+    <Pressable accessibilityRole="button" accessibilityLabel="Map data credits" onPress={() => Alert.alert(
+      'Map data credits',
+      'OpenFreeMap · © OpenMapTiles · Data from OpenStreetMap contributors. OpenStreetMap data is available under the Open Database License (ODbL).',
+      [
+        { text: 'OpenFreeMap', onPress: () => Linking.openURL('https://openfreemap.org/') },
+        { text: 'OpenStreetMap license', onPress: () => Linking.openURL('https://www.openstreetmap.org/copyright') },
+        { text: 'Close', style: 'cancel' },
+      ],
+    )} style={s.credit}>
+      <Text style={s.creditText}>ⓘ</Text>
     </Pressable>
     {!loaded && !failed && <View pointerEvents="none" style={s.loading}>
       <ActivityIndicator size="small" color="#6842DB" />
@@ -154,8 +162,9 @@ const s = StyleSheet.create({
   zoom: { position: 'absolute', right: 12, top: '43%', borderRadius: 12, overflow: 'hidden', backgroundColor: '#fff', elevation: 3 },
   zoomButton: { width: 36, height: 34, alignItems: 'center', justifyContent: 'center' },
   zoomText: { color: '#302448', fontSize: 22, fontWeight: '600' },
-  credit: { position: 'absolute', left: 0, bottom: 0, backgroundColor: '#FFFFFFE8', paddingHorizontal: 5, paddingVertical: 3 },
-  creditText: { color: '#263238', fontSize: 9 },
+  credit: { position: 'absolute', left: 10, bottom: 8, width: 26, height: 26, borderRadius: 13,
+    alignItems: 'center', justifyContent: 'center', backgroundColor: '#211B35E8', borderWidth: 1, borderColor: '#665A83' },
+  creditText: { color: '#F5F0FF', fontSize: 16, fontWeight: '600', lineHeight: 20 },
   loading: { position: 'absolute', alignSelf: 'center', top: '46%', flexDirection: 'row', alignItems: 'center', gap: 8,
     backgroundColor: '#FFFFFFE8', borderRadius: 18, paddingHorizontal: 12, paddingVertical: 8 },
   loadingText: { color: '#302448', fontSize: 12 },

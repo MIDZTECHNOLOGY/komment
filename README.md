@@ -2,6 +2,8 @@
 
 Android-first Expo SDK 57 prototype for anonymous, location-based conversations at UNILAG.
 
+See the [prototype delivery plan](./docs/PROTOTYPE_DELIVERY_PLAN.md) for the January 31 target and weekly tasks, and the [demo test guide](./docs/DEMO_TEST_GUIDE.md) for current phone-and-PC checks.
+
 ## Run in VS Code
 
 ```powershell
@@ -28,19 +30,31 @@ This starts the demo sync service and Expo Go together. Connect both phones and 
 
 The service saves demo conversations in `server/data/state.json`. The local preview command `npm.cmd run preview` still works independently.
 
-In demo sync mode, text that cannot reach the service stays in the phone's app documents and appears in the conversation with a pending label. Open **Outbox** to retry or discard it. Pending messages are sent after the service responds again. A server rejection is kept as **Not sent** and can be retried after you resolve the cause. The demo uses polling and an in-memory snapshot saved locally, so test messages with fictional text.
+In demo sync mode, text that cannot reach the service stays in the phone's app documents and appears in the conversation with a small pending clock. Messages retry automatically and send when the service is reachable again. The demo uses polling and a local snapshot, so test messages with fictional text.
 
-To test a temporary service outage while leaving Expo running, open a second VS Code terminal and run `npm.cmd run demo:offline`. Send a text message on the phone and confirm it is marked pending. Restore the demo service with `npm.cmd run demo:online`. Wait a few seconds and confirm the pending label goes away and the message appears in the terminal participant. Messages that the server rejects stay in the Outbox for manual retry. Voice note files are not queued for later upload yet.
+To test a temporary service outage while leaving Expo running, open a second VS Code terminal and run `npm.cmd run demo:offline`. Send a text message on the phone and confirm the small pending clock appears. Restore the demo service with `npm.cmd run demo:online`; the app retries automatically and the pending clock disappears after delivery. Voice note files are not queued for later upload yet.
 
-### Test with one phone
+### Test the 1 km internet radius with one phone and the PC
 
-Keep `npm.cmd run dev:sync` running and sign in as Account A on the phone. Create a conversation. In a second VS Code terminal, from the same folder, run
+Keep `npm.cmd run dev:sync` running. On the phone, sign in as **Demo Account A** and open the boundary test conversation. In a second VS Code terminal, from this folder, run:
 
 ```powershell
-npm.cmd run demo:peer
+npm.cmd run demo:peer -- --outside-boundary
 ```
 
-Choose the new conversation by number. The terminal joins as demo Account B. Type a message and press Enter to see it on the phone. Messages sent from the phone appear in the terminal within a few seconds. Record a voice note on the phone, then type `/replay-voice` in the terminal to echo that recording as Account B. Type `/quit` to exit. This simulates a participant and does not verify a second physical phone or cellular connectivity.
+Choose the boundary test conversation from the numbered list. The PC peer simulates Demo Account B about 1.2 km from the conversation and sends a join request without becoming a member. This is a simulated position; the PC's GPS is not read.
+
+If `dev:sync` was running before the latest location rules, press `Ctrl+C` in that terminal and run `npm.cmd run dev:sync` again first. The sync service reads its rule code at startup; saved conversations stay in `server/data/state.json`.
+
+The PC peer sends an outside-radius join request and waits. With the conversation open on the phone, only the conversation admin (Account A) sees the review popup. It shows the requester's demo age and approximate location, with **Allow to join** and **Decline request** actions. Account B is age 21 in the demo account data. If Account B is already a member, the peer now clearly marks that in the list and lets you type `/leave` before repeating the outside-radius test. If Account A approves, the PC peer detects approval and can send a message. If Account A declines, the PC peer reports that and exits. Messages sent from the phone appear in the terminal within a few seconds. To test voice playback after approval, record a voice note on the phone and type `/replay-voice` on the PC.
+
+The admin can schedule conversation deletion from **Conversation options → Delete conversation**. The deletion notice stays pinned at the top of the conversation; when a keep-open vote starts, the pinned area changes to show its countdown, tally and vote controls. Participants currently in the app see an in-app notification; push notifications are not implemented. The ballot closes at the original deletion deadline. The PC peer can vote with `/vote keep` or `/vote delete`. A keep-open majority cancels deletion and continues the conversation for another 24 hours; a tie, delete majority, or no vote removes it at the deadline.
+
+Type `/leave` to remove Account B and reset the same conversation for another outside-radius attempt, or `/quit` to exit.
+
+To check the inside-radius join path, create a second fresh conversation and run `npm.cmd run demo:peer` without `--outside-boundary` before Account A approves or adds Account B to that conversation. The PC peer simulates Account B at the demo campus point. Conversation creation, nearby discovery and direct internet joining use a 1 km radius. The location picker shows that 1 km circle and has a **My location** button to recenter. Choose a point beyond 1 km and try to publish; the app should block creation. A 10 m radius is reserved for the planned Bluetooth mode.
+
+This setup tests online access and admin permission with one phone plus a PC. On service restart, an existing saved **10 m boundary test** is renamed to **1 km internet boundary test** and its old instruction is updated. Its messages and membership are preserved. See the [complete demo testing guide](./docs/DEMO_TEST_GUIDE.md) for step-by-step checks of the map, account flow, boundary, messages, images, voice notes, outbox, members, voting and profile. This setup does not test Bluetooth transport, two physical phones, or real GPS accuracy.
 
 For a separately hosted demo service, set `EXPO_PUBLIC_KOMMENT_API_URL` to its base URL before starting Expo. `npm.cmd run server` starts the service on port 3001 by default, or the value of `PORT`. A hosted service is needed for phones on different networks. This service uses simulated accounts and is intended for a small test with fictional data.
 
@@ -50,7 +64,11 @@ The screens follow the [komment campus map app screens](https://canva.link/jwxgg
 
 Tap the **komment** mark on the map to open profile settings. The location pill requests device location. Use the list button to browse available topics. Tap **Start a conversation** to create one.
 
-Sign-in uses sample accounts and the demo code `482190`. Use sample credentials. Choose an account on the sign-in screen to test different roles. The verification flow simulates document checks and never collects an ID or selfie. Prototype tools in settings advance the clock for voting tests.
+When a conversation is opened for the first time, it scrolls to the latest message. Later visits restore the last message visible while reading; this position is stored on the phone for each conversation. While the conversation stays open, new messages keep it at the latest message unless the person scrolls back to read earlier messages.
+
+When the message field opens the keyboard, the chat area resizes above the keyboard and scrolls to the latest message. Your messages appear on the right and group members' messages appear on the left. Voice notes use a wide player bubble. Each message shows its sent time. Long-press a message you sent to delete it for everyone. The conversation admin can delete any message.
+
+Sign-in uses sample accounts and the demo code `482190`. Use sample credentials. Choose an account on the sign-in screen to test different roles. The app remembers the last signed-in demo account on that phone until you sign out from Profile, so reopening the app may restore Account A without showing sign-in. The verification flow simulates document checks and never collects an ID or selfie. Prototype tools in settings advance the clock for voting tests.
 
 ## Figma design handoff
 

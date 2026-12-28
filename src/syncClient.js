@@ -13,7 +13,7 @@ const override = process.env.EXPO_PUBLIC_KOMMENT_API_URL?.replace(/\/+$/, '');
 export const syncEnabled = !!override || process.env.EXPO_PUBLIC_KOMMENT_SYNC === '1';
 const host = (Constants.expoConfig?.hostUri || Constants.expoGoConfig?.debuggerHost)?.split(':')[0];
 const base = override || (host ? 'http://' + host + ':' + (process.env.EXPO_PUBLIC_KOMMENT_API_PORT || '3001') : '');
-const emptyStore = { guestId: 'guest', snapshot: null, outbox: [] };
+const emptyStore = { guestId: 'guest', snapshot: null, snapshotActor: null, outbox: [] };
 
 async function request(path, action) {
   if (!base) throw new Error('Set the komment API URL in your Expo environment.');
@@ -47,7 +47,9 @@ export function useOnlineSync(onSnapshot, personId) {
   const connection = useRef(status);
   const revision = useRef(-1);
   const callback = useRef(onSnapshot);
-  const actor = useRef(personId || initial.guestId);
+  const initialActor = personId || initial.guestId;
+  const actor = useRef(initialActor);
+  const observedActor = useRef(initialActor);
   const flushing = useRef(false);
   callback.current = onSnapshot;
   actor.current = personId || initial.guestId;
@@ -68,10 +70,11 @@ export function useOnlineSync(onSnapshot, personId) {
         : message.imageId ? { ...message, imageUri: base + '/images/' + message.imageId } : message),
     })) });
   }, []);
-  const accept = useCallback(snapshot => {
+  const accept = useCallback((snapshot, snapshotActor = actor.current) => {
+    if (snapshotActor !== actor.current) return;
     if (snapshot.revision > revision.current) {
       revision.current = snapshot.revision;
-      save({ ...store.current, snapshot });
+      save({ ...store.current, snapshot, snapshotActor });
       publish(snapshot);
     }
     setConnection('online');
@@ -85,15 +88,15 @@ export function useOnlineSync(onSnapshot, personId) {
     flushing.current = true;
     try {
       for (const item of [...store.current.outbox]) {
-        if (item.status !== 'pending' || item.action.actor !== actor.current) continue;
+        if (!['pending', 'failed'].includes(item.status) || item.action.actor !== actor.current) continue;
         const id = item.action.data.id;
         try {
           const snapshot = await request('/actions', item.action);
-          accept(snapshot);
+          accept(snapshot, item.action.actor);
           if (!changeQueue(items => removeQueued(items, id))) break;
         } catch (error) {
           if (error.offline) { setConnection('offline'); break; }
-          if (!changeQueue(items => markQueued(items, id, 'failed', error.message))) break;
+          if (!changeQueue(items => markQueued(items, id, 'pending', error.message))) break;
         }
       }
     } finally { flushing.current = false; }
@@ -101,13 +104,17 @@ export function useOnlineSync(onSnapshot, personId) {
 
   useEffect(() => {
     if (!syncEnabled) return;
-    if (store.current.snapshot) publish(store.current.snapshot);
+    if (store.current.snapshot && store.current.snapshotActor === actor.current) {
+      revision.current = store.current.snapshot.revision;
+      publish(store.current.snapshot);
+    }
     let stopped = false, timer;
     const poll = async () => {
       try {
-        const snapshot = await request('/state');
+        const requestedActor = actor.current;
+        const snapshot = await request('/state?actor=' + encodeURIComponent(requestedActor));
         if (stopped) return;
-        accept(snapshot);
+        accept(snapshot, requestedActor);
         await flush();
       } catch {
         if (!stopped) setConnection('offline');
@@ -118,8 +125,19 @@ export function useOnlineSync(onSnapshot, personId) {
     return () => { stopped = true; clearTimeout(timer); };
   }, [accept, flush, publish, setConnection]);
   useEffect(() => {
+    const nextActor = personId || initial.guestId;
+    if (observedActor.current === nextActor) return;
+    observedActor.current = nextActor;
+    revision.current = -1;
+    save({ ...store.current, snapshot: null, snapshotActor: null });
+    callback.current({ revision: -1, topics: [], verified: [] });
+    if (syncEnabled) setConnection('connecting');
+  }, [personId, initial.guestId, save, setConnection]);
+  useEffect(() => {
     if (syncEnabled && status === 'online') flush();
   }, [personId, status, flush]);
+
+  const removePendingMessage = useCallback(id => changeQueue(items => removeQueued(items, id)), [changeQueue]);
 
   const send = useCallback(async action => {
     const queueText = () => {
@@ -129,7 +147,7 @@ export function useOnlineSync(onSnapshot, personId) {
     if (isQueuedText(action) && connection.current !== 'online') return queueText();
     try {
       const snapshot = await request('/actions', action);
-      accept(snapshot);
+      accept(snapshot, action.actor);
       return { ok: true };
     } catch (error) {
       if (error.offline) {
@@ -139,10 +157,6 @@ export function useOnlineSync(onSnapshot, personId) {
       return { ok: false, error: error.message || 'Could not reach the demo server.' };
     }
   }, [accept, changeQueue, setConnection]);
-  const retry = useCallback(id => {
-    if (changeQueue(items => markQueued(items, id, 'pending')) && connection.current === 'online') flush();
-  }, [changeQueue, flush]);
-  const discard = useCallback(id => changeQueue(items => removeQueued(items, id)), [changeQueue]);
   const uploadVoice = useCallback(async uri => {
     try {
       if (!base) throw new Error('Set the demo service URL first.');
@@ -175,5 +189,5 @@ export function useOnlineSync(onSnapshot, personId) {
       return { ok: true, imageId: body.imageId, mimeType: body.mimeType };
     } catch (error) { return { ok: false, error: error.message || 'Image upload failed.' }; }
   }, []);
-  return { status, send, uploadVoice, uploadImage, outbox, guestId: initial.guestId, retry, discard };
+  return { status, send, uploadVoice, uploadImage, outbox, guestId: initial.guestId, removePendingMessage };
 }

@@ -42,7 +42,7 @@ A temporary loss of signal should preserve membership until an explicit leave or
 
 ## Topics and locations
 
-Each group has a topic and a fixed mapped location. The initial design uses a 10-metre target radius around that location for nearby discovery. A place may contain multiple groups on different topics.
+Each group has a topic and a fixed mapped location. With internet connectivity, creation, nearby discovery and direct joining use a 1-kilometre radius around the participant. The planned Bluetooth mode targets about 10 metres for direct nearby communication; actual Bluetooth range is approximate and device-dependent. A place may contain multiple groups on different topics.
 
 The map can begin with predefined locations and coordinates. The simulation uses fictional sites in local metres. A production map would need a location data source, a method for maintaining sites and a decision about how accurately phones can establish proximity.
 

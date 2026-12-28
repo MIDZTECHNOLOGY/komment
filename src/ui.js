@@ -76,6 +76,11 @@ export function Icon({ name, size = 22, color = '#6842DB' }) {
   return <Ionicons name={name} size={size} color={color} />;
 }
 
+function formatPlaybackTime(value) {
+  const seconds = Math.floor(Math.max(0, Number(value) || 0));
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+}
+
 export function Action({ label, onPress, c, secondary = false, disabled = false, icon }) {
   return <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress}
     style={[s.action, { backgroundColor: secondary ? c.soft : c.button, opacity: disabled ? .5 : 1 }]}>
@@ -100,8 +105,8 @@ export function Pin({ selected }) {
   </View>;
 }
 
-function Player({ uri, c, autoplay = false, volume = 1 }) {
-  const player = useAudioPlayer({ uri });
+function Player({ uri, c, autoplay = false, volume = 1, onLongPress, sent = false, style }) {
+  const player = useAudioPlayer({ uri }, { updateInterval: 100 });
   const status = useAudioPlayerStatus(player);
   const playing = status.playing;
   const [muted, setMuted] = useState(false);
@@ -130,6 +135,10 @@ function Player({ uri, c, autoplay = false, volume = 1 }) {
       setError('Could not play this voice note.');
     }
   }, [player, autoplay]);
+  const duration = Math.max(0, Number(status.duration) || 0);
+  const currentTime = Math.max(0, Number(status.currentTime) || 0);
+  const progress = duration ? Math.min(1, currentTime / duration) : 0;
+  const shownTime = currentTime > 0 || playing ? currentTime : duration;
   const toggle = async () => {
     if (pending.current || activePlayer.current !== player) return;
     pending.current = true;
@@ -143,15 +152,28 @@ function Player({ uri, c, autoplay = false, volume = 1 }) {
       pending.current = false;
     }
   };
-  return <View style={[s.audio, { backgroundColor: c.soft }]}>
-    <Pressable onPress={toggle} accessibilityRole="button" accessibilityLabel={playing ? 'Pause voice note' : 'Play voice note'}
+  const voiceColor = sent ? '#FFFFFF' : c.primary;
+  return <View style={[s.audio, { backgroundColor: sent ? c.button : c.soft, width: '100%' }, style]}>
+    <Pressable onPress={toggle} onLongPress={onLongPress} delayLongPress={450}
+      accessibilityRole="button" accessibilityLabel={playing ? 'Pause voice note' : 'Play voice note'}
       style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 9 }}>
-      <Icon name={playing ? 'pause-circle' : 'play-circle'} color={c.primary} size={30} />
-      <View style={s.wave}>{[8, 15, 23, 12, 19, 26, 13, 20, 9, 16, 23, 11, 18, 8].map((h, i) =>
-        <View key={i} style={{ height: h, width: 3, borderRadius: 3, backgroundColor: c.primary, opacity: .75 }} />)}</View>
+      <Icon name={playing ? 'pause-circle' : 'play-circle'} color={voiceColor} size={30} />
+      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+        <View style={{ height: 30, justifyContent: 'center' }}>
+          <View style={[s.wave, { position: 'relative', justifyContent: 'space-between', gap: 0, overflow: 'visible' }]}>{[8, 15, 23, 12, 19, 26, 13, 20, 9, 16, 23, 11, 18, 8,
+            17, 10, 24, 14, 20, 9, 16, 25, 12, 19].map((h, i, bars) =>
+            <View key={i} style={{ height: h, width: 3, borderRadius: 3,
+              backgroundColor: (i + 0.5) / bars.length <= progress ? voiceColor : sent ? '#BCA6FF' : c.line }} />)}
+            <View pointerEvents="none" style={{ position: 'absolute', left: `${progress * 100}%`, top: 11,
+              width: 8, height: 8, borderRadius: 4, marginLeft: -4, backgroundColor: '#2580F7' }} />
+          </View>
+        </View>
+        <T c={c} size={10} color={sent ? '#FFFFFF' : c.muted}>{formatPlaybackTime(shownTime)}</T>
+      </View>
     </Pressable>
-    {autoplay && <Pressable accessibilityLabel={muted ? 'Unmute' : 'Mute'} onPress={() => { player.muted = !muted; setMuted(!muted); }}>
-      <Icon name={muted ? 'volume-mute' : 'volume-medium'} color={c.primary} size={20} />
+    {autoplay && <Pressable accessibilityLabel={muted ? 'Unmute' : 'Mute'} onLongPress={onLongPress} delayLongPress={450}
+      onPress={() => { player.muted = !muted; setMuted(!muted); }}>
+      <Icon name={muted ? 'volume-mute' : 'volume-medium'} color={voiceColor} size={20} />
     </Pressable>}
     {!!error && <Text style={{ color: c.danger, fontSize: 11, flexShrink: 1 }}>{error}</Text>}
   </View>;

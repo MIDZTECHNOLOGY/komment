@@ -1,6 +1,10 @@
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
 const VOTE_TIME = 10 * 60 * 1000;
+const INTERNET_RADIUS_METERS = 1000;
+const NEARBY_RADIUS_METERS = INTERNET_RADIUS_METERS;
+const CREATE_RADIUS_METERS = INTERNET_RADIUS_METERS;
+const BLUETOOTH_RADIUS_METERS = 10;
 const CAMPUS = { latitude: 6.5158, longitude: 3.3903 };
 const CATEGORIES = ['Education', 'Technology', 'Sports', 'Entertainment', 'Relationships', 'Campus life'];
 const TAGS = ['Study', 'Events', 'Music', 'Health', 'Adult', 'Politics'];
@@ -62,7 +66,7 @@ function seed(now = Date.now()) {
 }
 
 function visibleTopics(topics, person, position, now) {
-  return topics.filter(t => !t.closed && (t.expiresAt > now || (t.ballot && t.ballot.endsAt > now)) &&
+  return topics.filter(t => t.kind !== 'dm' && !t.closed && (t.expiresAt > now || (t.ballot && t.ballot.endsAt > now)) &&
     eligible(person, t) && (person || (t.rating === 'PG' && t.audience === 'Everyone')));
 }
 
@@ -82,6 +86,43 @@ function groupPlaces(topics) {
 function join(t, id, invited = false) {
   if (t.members.includes(id) || (t.removed || []).includes(id) && !invited) return t;
   return { ...t, members: [...t.members, id], removed: (t.removed || []).filter(x => x !== id) };
+}
+
+function requestJoin(t, person, location, id, now = Date.now()) {
+  // A declined or admin-removed participant cannot submit another request.
+  if ((t.removed || []).includes(person.id)) return t;
+  const requests = t.joinRequests || [];
+  if (requests.some(request => request.actor === person.id && request.status === 'pending')) return t;
+  return { ...t, updatedAt: now, joinRequests: [...requests, {
+    id, actor: person.id, age: Number.isFinite(person.age) ? person.age : null,
+    location: { latitude: location.latitude, longitude: location.longitude },
+    requestedAt: now, status: 'pending',
+  }] };
+}
+
+function createDmRequest(actor, recipient, id, text, now = Date.now()) {
+  const requestText = String(text || '').trim();
+  return { id, kind: 'dm', title: 'Private message', category: 'Direct message', tags: [], rating: 'PG', audience: 'Everyone',
+    point: CAMPUS, placeId: id, requester: actor, recipient, dmStatus: 'pending', members: [], admin: recipient,
+    cycle: 0, expiresAt: Number.MAX_SAFE_INTEGER, ballot: null, ballotUsed: false, closed: false,
+    updatedAt: now, messages: requestText ? [{ id: id + '-request-message', author: actor, text: requestText, createdAt: now }] : [],
+    joinRequests: [] };
+}
+
+function resolveDmRequest(t, actor, accepted, now = Date.now()) {
+  if (t.kind !== 'dm' || t.dmStatus !== 'pending' || t.recipient !== actor) return t;
+  return { ...t, dmStatus: accepted ? 'active' : 'declined',
+    members: accepted ? [...new Set([t.requester, t.recipient])] : t.members, updatedAt: now };
+}
+
+function resolveJoinRequest(t, id, approved, now = Date.now()) {
+  const request = (t.joinRequests || []).find(item => item.id === id && item.status === 'pending');
+  if (!request) return t;
+  const updated = approved ? join(t, request.actor, true) : t;
+  return { ...updated, updatedAt: now,
+    removed: approved ? (updated.removed || []) : [...new Set([...(updated.removed || []), request.actor])],
+    joinRequests: (t.joinRequests || []).map(item => item.id === id
+    ? { ...item, status: approved ? 'approved' : 'denied', resolvedAt: now } : item) };
 }
 
 function removeMember(t, id, block = false) {
@@ -104,14 +145,36 @@ function startBallot(t, now, automatic = false) {
   return { ...t, lastResult: null, ballotUsed: true, ballot: { endsAt: now + VOTE_TIME, votes: {}, automatic } };
 }
 
+function requestDeletion(t, now) {
+  if (t.closed || t.deleteRequest || t.ballot) return t;
+  return { ...t, updatedAt: now, deleteRequest: { requestedAt: now, deleteAt: now + VOTE_TIME }, ballot: null };
+}
+
+function startKeepOpenVote(t, now) {
+  if (t.closed || !t.deleteRequest || t.ballot || now >= t.deleteRequest.deleteAt) return t;
+  return { ...t, updatedAt: now, lastResult: null,
+    ballot: { endsAt: t.deleteRequest.deleteAt, votes: {}, automatic: false, purpose: 'keepConversation' } };
+}
+
 function castVote(t, id, choice, now) {
   if (!t.ballot || now >= t.ballot.endsAt || !t.members.includes(id) ||
+    Object.hasOwn(t.ballot.votes, id) ||
     (t.ballot.automatic && t.admin === id) ||
     !['continue', 'close'].includes(choice)) return t;
   return { ...t, ballot: { ...t.ballot, votes: { ...t.ballot.votes, [id]: choice } } };
 }
 
 function tick(t, now) {
+  if (t.deleteRequest && now >= t.deleteRequest.deleteAt) {
+    const votes = t.ballot?.purpose === 'keepConversation' ? Object.values(t.ballot.votes) : [];
+    const keep = votes.filter(v => v === 'continue').length;
+    const close = votes.filter(v => v === 'close').length;
+    if (t.ballot?.purpose === 'keepConversation' && keep > close) {
+      return { ...extend(t, now), deleteRequest: null, updatedAt: now,
+        lastResult: { source: 'Deletion vote', outcome: 'continued', continue: keep, close } };
+    }
+    return null;
+  }
   if (t.closed) return t;
   if (t.ballot && now >= t.ballot.endsAt) {
     const votes = Object.values(t.ballot.votes);
@@ -128,5 +191,5 @@ function tick(t, now) {
   return t;
 }
 
-module.exports = { DAY, VOTE_TIME, CAMPUS, CATEGORIES, TAGS, PEOPLE, distance, classify,
-  eligible, seed, visibleTopics, groupPlaces, join, removeMember, extend, startBallot, castVote, tick };
+module.exports = { DAY, VOTE_TIME, INTERNET_RADIUS_METERS, NEARBY_RADIUS_METERS, CREATE_RADIUS_METERS, BLUETOOTH_RADIUS_METERS, CAMPUS, CATEGORIES, TAGS, PEOPLE, distance, classify,
+  eligible, seed, visibleTopics, groupPlaces, join, requestJoin, createDmRequest, resolveDmRequest, resolveJoinRequest, removeMember, extend, startBallot, requestDeletion, startKeepOpenVote, castVote, tick };

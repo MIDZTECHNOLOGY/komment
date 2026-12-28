@@ -2,21 +2,22 @@ import React from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, View } from 'react-native';
 import { Brand, Icon, T } from './ui';
 
-export function Page({ c, title, back, brand = false, children, subtitle }) {
-  return <KeyboardAvoidingView style={{ flex: 1, backgroundColor: c.bg }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-    <View style={{ minHeight: 68, paddingHorizontal: 24, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+export function Page({ c, title, back, brand = false, children, subtitle, actions, header }) {
+  return <KeyboardAvoidingView style={{ flex: 1, backgroundColor: c.bg }} behavior="padding">
+    {header || <View style={{ minHeight: 68, paddingHorizontal: 24, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
       {back && <Pressable accessibilityLabel="Go back" onPress={back} style={{ paddingVertical: 8, paddingRight: 5 }}>
         <Icon name="chevron-back" color={c.text} size={27} /></Pressable>}
       {brand ? <View style={{ flex: 1, alignItems: 'center', paddingRight: back ? 27 : 0 }}><Brand c={c} compact /></View> :
-        <View style={{ flex: 1 }}><T c={c} size={21} weight="bold">{title}</T>
+        <View style={{ flex: 1, minWidth: 0 }}><T c={c} size={21} weight="bold">{title}</T>
           {!!subtitle && <T c={c} size={12} color={c.muted}>{subtitle}</T>}</View>}
-    </View>
+      {actions}
+    </View>}
     {children}
   </KeyboardAvoidingView>;
 }
 
-export function Content({ children }) {
-  return <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 24, paddingBottom: 32, gap: 12 }}>
+export function Content({ children, paddingBottom = 32 }) {
+  return <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 24, paddingBottom, gap: 12 }}>
     {children}
   </ScrollView>;
 }

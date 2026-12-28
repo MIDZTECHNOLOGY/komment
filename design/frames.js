@@ -394,7 +394,7 @@ frame('30 · Location & privacy');header('Location & privacy');
 card(24,110,342,111);text(40,125,200,'Location permission',15,'SemiBold');badge(264,124,'Allowed','aqua');
 text(40,159,310,'Allowed while using the app.',13,'Regular',p.muted);
 card(24,240,342,150);text(40,257,310,'Nearby discovery',16,'SemiBold');
-text(40,289,310,'About 10 metres discovery radius',14,'Regular');text(40,325,310,'Shows conversations close to you.',13,'Regular',p.muted);
+text(40,289,310,'Internet discovery radius: 1 km',14,'Regular');text(40,325,310,'Bluetooth target: about 10 m',13,'Regular',p.muted);
 card(24,410,342,139,true);text(40,426,310,'Your exact location stays private',15,'SemiBold');
 text(40,460,310,'Other participants never see your exact coordinates.',14,'Regular',p.muted);
 btn(582,'Manage Android location permissions',true);text(24,645,342,'Permissions are managed in Android settings.',13,'Regular',p.muted,'CENTER');

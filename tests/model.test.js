@@ -56,3 +56,48 @@ test('automatic vote and ties respect expiry', () => {
   t = m.castVote(t, 'c', 'continue', t.ballot.endsAt - 1);
   assert.equal(m.tick(t, t.ballot.endsAt).closed, true);
 });
+
+test('admin deletion expires exactly ten minutes after it is requested when no keep-open vote starts', () => {
+  const now = 1000;
+  const topic = m.requestDeletion(m.seed(now)[0], now);
+  assert.equal(topic.deleteRequest.deleteAt, now + m.VOTE_TIME);
+  assert.ok(m.tick(topic, topic.deleteRequest.deleteAt - 1));
+  assert.equal(m.tick(topic, topic.deleteRequest.deleteAt), null);
+});
+
+test('a keep-open majority cancels admin deletion at the original ten-minute deadline', () => {
+  const now = 1000;
+  const requested = m.requestDeletion(m.seed(now)[0], now);
+  const ballot = m.startKeepOpenVote(requested, now + 2 * 60 * 1000);
+  assert.equal(ballot.ballot.endsAt, requested.deleteRequest.deleteAt);
+  let voted = m.castVote(ballot, 'a', 'continue', now + 3 * 60 * 1000);
+  voted = m.castVote(voted, 'b', 'continue', now + 4 * 60 * 1000);
+  voted = m.castVote(voted, 'c', 'close', now + 5 * 60 * 1000);
+  const kept = m.tick(voted, requested.deleteRequest.deleteAt);
+  assert.equal(kept.deleteRequest, null);
+  assert.equal(kept.lastResult.outcome, 'continued');
+  assert.equal(kept.expiresAt, requested.expiresAt + m.DAY);
+});
+
+test('a tie or a delete majority removes the conversation at the deadline', () => {
+  const now = 1000;
+  const requested = m.requestDeletion(m.seed(now)[0], now);
+  let ballot = m.startKeepOpenVote(requested, now + 1);
+  ballot = m.castVote(ballot, 'a', 'continue', now + 2);
+  ballot = m.castVote(ballot, 'b', 'close', now + 3);
+  assert.equal(m.tick(ballot, requested.deleteRequest.deleteAt), null);
+
+  ballot = m.startKeepOpenVote(requested, now + 1);
+  ballot = m.castVote(ballot, 'a', 'close', now + 2);
+  ballot = m.castVote(ballot, 'b', 'close', now + 3);
+  ballot = m.castVote(ballot, 'c', 'continue', now + 4);
+  assert.equal(m.tick(ballot, requested.deleteRequest.deleteAt), null);
+});
+
+test('each participant can cast only one vote per deletion ballot', () => {
+  const now = 1000;
+  const ballot = m.startKeepOpenVote(m.requestDeletion(m.seed(now)[0], now), now + 1);
+  const first = m.castVote(ballot, 'a', 'continue', now + 2);
+  const second = m.castVote(first, 'a', 'close', now + 3);
+  assert.equal(second.ballot.votes.a, 'continue');
+});

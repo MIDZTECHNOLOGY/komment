@@ -1,15 +1,16 @@
 const { randomId } = require('./syncIds');
 const { isVoiceId } = require('./voiceFormats');
 const { isImageId } = require('./imageFormats');
-const { DAY, VOTE_TIME, PEOPLE, distance, classify, eligible, seed, visibleTopics, join, removeMember, extend, startBallot, castVote, tick } = require('./model');
+const { DAY, VOTE_TIME, INTERNET_RADIUS_METERS, CREATE_RADIUS_METERS, PEOPLE, distance, classify, eligible, seed, visibleTopics, join, requestJoin, createDmRequest, resolveDmRequest, resolveJoinRequest, removeMember, extend, startBallot, requestDeletion, startKeepOpenVote, castVote, tick } = require('./model');
 
 function initialState(now = Date.now()) {
   return { revision: 0, topics: seed(now), verified: ['a', 'b'] };
 }
 
 function advanceState(state, now) {
-  const topics = state.topics.map(t => tick(t, now));
-  return topics.some((t, i) => t !== state.topics[i])
+  const updated = state.topics.map(t => tick(t, now));
+  const topics = updated.filter(Boolean);
+  return topics.length !== state.topics.length || topics.some((t, i) => t !== state.topics[i])
     ? { ...state, topics, revision: state.revision + 1 } : state;
 }
 
@@ -23,29 +24,83 @@ function applyAction(state, action, now = Date.now()) {
     if (!person) throw new Error('Sign in first.');
     return state.verified.includes(actor) ? state : { ...state, verified: [...state.verified, actor], revision: state.revision + 1 };
   }
+  if (type === 'dmRequest') {
+    const recipient = String(data.recipient || '');
+    if (recipient === actor || !PEOPLE.some(candidate => candidate.id === recipient))
+      throw new Error('Choose another available demo account.');
+    const text = String(data.text || '').trim();
+    if (!text || text.length > 1000) throw new Error('Write a message up to 1000 characters to send a DM request.');
+    const duplicate = state.topics.find(item => item.kind === 'dm' &&
+      ((item.requester === actor && item.recipient === recipient) || (item.requester === recipient && item.recipient === actor)) &&
+      (item.dmStatus === 'active' || item.dmStatus === 'pending'));
+    if (duplicate?.dmStatus === 'active') throw new Error('You already have a private chat with this person.');
+    if (duplicate?.requester === actor) throw new Error('A DM request to this person is already pending.');
+    if (duplicate?.recipient === actor) throw new Error('This person has already sent you a request. Check DM requests.');
+    const id = String(data.id || randomId());
+    return { ...state, topics: [...state.topics, createDmRequest(actor, recipient, id, text, now)], revision: state.revision + 1 };
+  }
+  if (type === 'resolveDmRequest') {
+    const dm = state.topics.find(item => item.id === topicId && item.kind === 'dm');
+    if (!dm || dm.dmStatus !== 'pending') throw new Error('This DM request is no longer pending.');
+    if (dm.recipient !== actor) throw new Error('Only the recipient can review this DM request.');
+    const next = resolveDmRequest(dm, actor, data.accepted === true, now);
+    return { ...state, topics: state.topics.map(item => item.id === dm.id ? next : item), revision: state.revision + 1 };
+  }
   if (type === 'create') {
     if (!current) throw new Error('Sign in to create a conversation.');
     const title = String(data.title || '').trim();
     if (!title || title.length > 100 || !Number.isFinite(data.point?.latitude) || !Number.isFinite(data.point?.longitude))
       throw new Error('Enter a topic and a location.');
+    if (!position || distance(position, data.point) > CREATE_RADIUS_METERS)
+      throw new Error('You can create a conversation only within 1 km of your current location.');
     const tags = Array.isArray(data.tags) ? data.tags.map(String).slice(0, 12) : [];
     const audience = ['Everyone', 'Women', 'Men'].includes(data.audience) ? data.audience : 'Everyone';
     const classification = classify(title, tags, audience);
     if (!eligible(current, classification)) throw new Error('This demo account cannot publish that audience or rating.');
     const id = String(data.id || randomId());
     if (state.topics.some(t => t.id === id)) return state;
-    const place = state.topics.find(t => !t.closed && distance(t.point, data.point) <= 20);
+    const place = state.topics.find(t => !t.closed && distance(t.point, data.point) <= 20 &&
+      distance(position, t.point) <= CREATE_RADIUS_METERS);
     const topic = { id, title, category: String(data.category || 'Campus life'), tags, ...classification,
       point: place ? place.point : data.point, placeId: place ? place.placeId : id,
       members: [actor], admin: actor, cycle: 0, expiresAt: now + DAY, ballot: null, ballotUsed: false,
-      closed: false, updatedAt: now, messages: [] };
+      closed: false, updatedAt: now, messages: [], joinRequests: [] };
     return { ...state, topics: [...state.topics, topic], revision: state.revision + 1 };
   }
   const topic = state.topics.find(t => t.id === topicId);
-  if (!topic || topic.closed) throw new Error('Conversation is unavailable.');
+  if (!topic || (topic.closed && type !== 'deleteMessage')) throw new Error('Conversation is unavailable.');
+  if (topic.kind === 'dm' && topic.dmStatus !== 'active') throw new Error('The recipient must accept this DM request before messaging.');
+  if (topic.kind === 'dm' && !['send', 'deleteMessage'].includes(type)) throw new Error('Group conversation controls are unavailable in DMs.');
+  if (type === 'requestJoin') {
+    if (topic.members.includes(actor)) throw new Error('You are already in this conversation.');
+    if (topic.removed?.includes(actor)) throw new Error('You cannot rejoin or request access to this conversation again.');
+    if (!position || !Number.isFinite(position.latitude) || !Number.isFinite(position.longitude))
+      throw new Error('Location is needed to request access from outside the boundary.');
+    if (!eligible(current, topic)) throw new Error('This conversation is not available for your account.');
+    if (distance(position, topic.point) <= INTERNET_RADIUS_METERS)
+      throw new Error('You are within 1 km. Join the conversation directly.');
+    const existing = (topic.joinRequests || []).find(request => request.actor === actor && request.status === 'pending');
+    if (existing) return state;
+    const id = String(data.id || randomId());
+    const next = requestJoin(topic, current || { id: actor, age: null }, position, id, now);
+    return { ...state, topics: state.topics.map(t => t.id === topicId ? next : t), revision: state.revision + 1 };
+  }
+  if (type === 'approveJoin' || type === 'denyJoin') {
+    if (topic.admin !== actor) throw new Error('Only the conversation admin can review join requests.');
+    const request = (topic.joinRequests || []).find(item => item.id === String(data.id || '') && item.status === 'pending');
+    if (!request) throw new Error('This join request is no longer pending.');
+    const requester = PEOPLE.find(candidate => candidate.id === request.actor);
+    const requesterProfile = requester && { ...requester, verified: state.verified.includes(requester.id) };
+    if (type === 'approveJoin' && !eligible(requesterProfile, topic))
+      throw new Error('This account does not meet the conversation restrictions.');
+    const next = resolveJoinRequest(topic, request.id, type === 'approveJoin', now);
+    return { ...state, topics: state.topics.map(t => t.id === topicId ? next : t), revision: state.revision + 1 };
+  }
   if (type === 'join') {
     if (!position || !visibleTopics([topic], current, position, now).length) throw new Error('Conversation is outside your current access.');
-    if (topic.removed?.includes(actor)) throw new Error('The admin must add you again.');
+    if (topic.removed?.includes(actor)) throw new Error('You cannot rejoin or request access to this conversation again.');
+    if (distance(position, topic.point) > INTERNET_RADIUS_METERS)
+      throw new Error('You are outside 1 km. Send a join request for admin approval.');
   } else if (!topic.members.includes(actor)) throw new Error('Join the conversation first.');
   let next = topic;
   if (type === 'join') next = join(topic, actor);
@@ -63,6 +118,12 @@ function applyAction(state, action, now = Date.now()) {
       next = { ...topic, updatedAt: now, messages: [...topic.messages, { id, author: actor,
         ...(voice ? { uri: '/voice/' + data.voiceId } : {}),
         ...(image ? { imageId: data.imageId } : {}), ...(text ? { text } : {}), createdAt: now }] };
+  } else if (type === 'deleteMessage') {
+    const id = String(data.id || '');
+    const message = topic.messages.find(item => item.id === id);
+    if (!message) return state;
+    if (message.author !== actor && (topic.kind === 'dm' || topic.admin !== actor)) throw new Error('You can only delete your own messages.');
+    next = { ...topic, updatedAt: now, messages: topic.messages.filter(item => item.id !== id) };
   } else if (type === 'remove' || type === 'add') {
     if (topic.admin !== actor || data.id === actor) throw new Error('Only the admin can manage members.');
     const target = PEOPLE.find(p => p.id === data.id);
@@ -72,9 +133,23 @@ function applyAction(state, action, now = Date.now()) {
       next = join(topic, target.id, true);
     }
   } else if (type === 'extend') {
+    if (topic.deleteRequest) throw new Error('A deletion vote must resolve before the conversation can be extended.');
     if (topic.admin !== actor || (topic.expiresAt - now > VOTE_TIME && !topic.ballot)) throw new Error('Extension is unavailable.');
     next = { ...extend(topic, now), lastResult: { outcome: 'continued', source: 'Admin continuation', continue: 0, close: 0 } };
-  } else if (type === 'startBallot') next = startBallot(topic, now);
+  } else if (type === 'deleteConversation') {
+    if (topic.admin !== actor) throw new Error('Only the conversation admin can schedule its deletion.');
+    if (topic.deleteRequest) throw new Error('Conversation deletion is already scheduled.');
+    if (topic.ballot) throw new Error('Wait for the current conversation vote to finish first.');
+    next = requestDeletion(topic, now);
+  } else if (type === 'startKeepOpenVote') {
+    if (!topic.deleteRequest) throw new Error('This conversation is not scheduled for deletion.');
+    if (topic.ballot) throw new Error('The keep-open vote has already started.');
+    if (now >= topic.deleteRequest.deleteAt) throw new Error('The deletion deadline has passed.');
+    next = startKeepOpenVote(topic, now);
+  } else if (type === 'startBallot') {
+    if (topic.deleteRequest) throw new Error('Use the keep-open vote while deletion is scheduled.');
+    next = startBallot(topic, now);
+  }
   else if (type === 'vote') next = castVote(topic, actor, data.choice, now);
   else throw new Error('Unknown action.');
   return next === topic ? state : { ...state, topics: state.topics.map(t => t.id === topicId ? next : t), revision: state.revision + 1 };

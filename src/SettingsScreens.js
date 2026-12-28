@@ -186,7 +186,7 @@ export function VerificationFlow({ c, mode, draft, back, onMode, onVerified, onR
 export function Profile({ c, back, person, theme, settings, onDetail, onSignIn, onSignOut, onVerify, onAdvance }) {
   const appearance = { device: 'Follow device', light: 'Light', dark: 'Dark' }[theme];
   const group = (title, children) => <><Section c={c}>{title}</Section><Card c={c} style={{ paddingVertical: 4, gap: 0 }}>{children}</Card></>;
-  return <Page c={c} title={person ? 'My profile' : 'Settings'} back={back}><Content>
+  return <Page c={c} title={person ? 'My profile' : 'Settings'} back={back}><Content paddingBottom={100}>
     <Card c={c} style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
       <View style={{ width: 59, height: 59, borderRadius: 30, backgroundColor: '#6842DB', alignItems: 'center', justifyContent: 'center' }}>
         <Icon name="person" color="#fff" size={28} /></View>
@@ -249,7 +249,7 @@ export function SettingsDetail({ c, detail, back, theme, setTheme, settings, set
     </> : detail === 'Location & privacy' ? <>
       <Card c={c}><T c={c} weight="medium">Location permission</T><Note c={c}>Manage location access in Android settings.</Note>
         <Action c={c} secondary label="Open device settings" onPress={() => Linking.openSettings()} /></Card>
-      <Card c={c} tint><T c={c} weight="medium">Nearby discovery</T><Note c={c}>Shows conversations within about 10 metres. Your exact location stays private.</Note></Card>
+      <Card c={c} tint><T c={c} weight="medium">Nearby discovery</T><Note c={c}>Shows conversations within 1 km using internet connectivity. The planned Bluetooth mode will use an approximate 10 m proximity.</Note></Card>
     </> : detail === 'Notifications' ? <Card c={c}><Toggle c={c} label="Demo notification preference" value={settings.notifications} onChange={notifications => update({ notifications })} />
       <Note c={c}>This local prototype does not send push notifications.</Note></Card> :
       detail === 'Reset location' ? <Card c={c}><Note c={c}>Return to the simulated UNILAG location.</Note><Action c={c} label="Reset demo location" onPress={onReset} /></Card> :
