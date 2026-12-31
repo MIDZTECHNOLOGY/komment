@@ -95,7 +95,7 @@ Membership changes need an agreed ordering. Offline devices may temporarily have
 
 ## Current implementation
 
-The Expo SDK 57 project includes a local simulation with three fixed locations, six phones, simulated connection states, group messages, numbered members and admin handover. It demonstrates approval-based joining and admin controls. It does not establish real multi-phone or cellular group connections.
+The Expo SDK 58 project includes a local simulation with three fixed locations, six phones, simulated connection states, group messages, numbered members and admin handover. It demonstrates approval-based joining and admin controls. It does not establish real multi-phone or cellular group connections.
 
 A separate Bluetooth prototype supports one-to-one chat in a custom Android build. The live group transport, internet backend, persistent message storage and synchronization remain unimplemented.
 

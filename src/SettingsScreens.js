@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Linking, Pressable, TextInput, View } from 'react-native';
+import { ActivityIndicator, Linking, Pressable, ScrollView, TextInput, View } from 'react-native';
+import { Image } from 'expo-image';
 import * as Clipboard from 'expo-clipboard';
 import { Action, Badge, Brand, Card, Chip, Field, Icon, SettingRow, T, Toggle } from './ui';
 import { Content, Note, Page, Section, Sheet, Wrap } from './layout';
@@ -26,6 +27,60 @@ function Illustration({ c, kind = 'map' }) {
   </View>;
 }
 
+export function WelcomeScreen({ c, onGuest, onSignIn, onSignUp }) {
+  return <Page c={c} brand><Content paddingBottom={30}>
+    <View style={{ width: '100%', maxWidth: 620, alignSelf: 'center', justifyContent: 'center', flex: 1, gap: 14, paddingVertical: 24 }}>
+      <Card c={c} tint style={{ alignItems: 'center', padding: 24, gap: 15 }}>
+        <Illustration c={c} />
+        <T c={c} size={25} weight="bold" style={{ textAlign: 'center' }}>Welcome to komment</T>
+        <Note c={c}>Discover nearby conversations, join discussions, and stay anonymous in public chats.</Note>
+      </Card>
+      <Action c={c} label="Continue as guest" onPress={onGuest} />
+      <Action c={c} secondary label="Sign in" onPress={onSignIn} />
+      <Pressable accessibilityRole="button" onPress={onSignUp} style={{ alignSelf: 'center', padding: 8 }}>
+        <T c={c} color={c.primary} weight="medium">Create an account</T>
+      </Pressable>
+      <T c={c} size={12} color={c.muted} style={{ textAlign: 'center' }}>Guests can browse and join nearby PG conversations.</T>
+    </View>
+  </Content></Page>;
+}
+
+export function LoadingScreen({ c }) {
+  return <View style={{ flex: 1, backgroundColor: c.bg, alignItems: 'center', justifyContent: 'center', padding: 24, gap: 18 }}>
+    <View style={{ minWidth: 220, minHeight: 120, paddingHorizontal: 24, paddingVertical: 20, borderRadius: 24, backgroundColor: c.surface,
+      borderWidth: 1, borderColor: c.line, alignItems: 'center', justifyContent: 'center', gap: 13 }}>
+      <Brand c={c} />
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9 }}>
+        <ActivityIndicator size="small" color={c.primary} />
+        <T c={c} size={12} color={c.muted}>Loading your space</T>
+      </View>
+    </View>
+  </View>;
+}
+
+function AuthModalFrame({ c, back, title, brand = false, maxWidth = 540, children }) {
+  return <Page c={c} back={back} header={<View style={{ height: 0 }} />}>
+    <View style={{ flex: 1, minHeight: 0, justifyContent: 'center', alignItems: 'center', padding: 18,
+      backgroundColor: c.dark ? 'rgba(12, 8, 24, 0.58)' : 'rgba(35, 28, 48, 0.30)' }}>
+      <View style={{ width: '100%', maxWidth, maxHeight: '100%', overflow: 'hidden', borderRadius: 24,
+        backgroundColor: c.surface, borderWidth: 1, borderColor: c.line, elevation: 16,
+        shadowColor: '#000', shadowOpacity: 0.22, shadowRadius: 24, shadowOffset: { width: 0, height: 12 } }}>
+        <View style={{ minHeight: 58, paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center', gap: 10,
+          borderBottomWidth: 1, borderBottomColor: c.line }}>
+          <Pressable accessibilityLabel="Go back" onPress={back} style={{ padding: 6 }}>
+            <Icon name="chevron-back" color={c.text} size={24} />
+          </Pressable>
+          {brand ? <View style={{ flex: 1, alignItems: 'center', paddingRight: 36 }}><Brand c={c} compact /></View> :
+            <T c={c} size={18} weight="bold">{title}</T>}
+        </View>
+        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 20, gap: 12 }}>
+          {children}
+        </ScrollView>
+      </View>
+    </View>
+  </Page>;
+}
+
 export function AuthFlow({ c, mode, back, onMode, onBegin, onComplete, onContinue, person }) {
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
@@ -50,16 +105,16 @@ export function AuthFlow({ c, mode, back, onMode, onBegin, onComplete, onContinu
     if (!identifier.trim() || password.length < 4) { setError('Enter a demo email or phone and a password of at least four characters.'); return; }
     onBegin(account, identifier.trim());
   };
-  if (mode === 'signedIn') return <Page c={c} brand back={back}><Content>
-    <View style={{ alignItems: 'center', gap: 12, paddingVertical: 35 }}>
-      <Icon name="checkmark-circle" color="#19D3C5" size={72} />
+  if (mode === 'signedIn') return <AuthModalFrame c={c} brand back={back} maxWidth={480}>
+    <View style={{ alignItems: 'center', gap: 12, paddingVertical: 16 }}>
+      <Icon name="checkmark-circle" color="#19D3C5" size={64} />
       <T c={c} size={23} weight="bold">You're signed in</T>
-      <Note c={c}>Welcome back. You'll appear as a numbered user in public conversations.</Note>
+      <Note c={c} style={{ textAlign: 'center' }}>Welcome back. You'll appear as a numbered user in public conversations.</Note>
     </View>
     <Card c={c}><Note c={c}>Account</Note><T c={c} weight="medium">{person?.label || 'Demo account'}</T><Badge c={c} label="Email verified · demo" tone="aqua" /></Card>
     <Action c={c} label="Continue" onPress={onContinue} />
-  </Content></Page>;
-  if (mode === 'code') return <Page c={c} title="Enter your code" back={back}><Content>
+  </AuthModalFrame>;
+  if (mode === 'code') return <AuthModalFrame c={c} title="Enter your code" back={back} maxWidth={560}>
     <Note c={c}>Enter the six-digit demo code for {identifier || 'your account'}. The code expires in 5 minutes.</Note>
     <Pressable accessibilityRole="button" accessibilityLabel="Enter the six digit verification code" onPress={() => codeInput.current?.focus()}
       style={{ flexDirection: 'row', gap: 7, marginVertical: 15 }}>
@@ -85,26 +140,28 @@ export function AuthFlow({ c, mode, back, onMode, onBegin, onComplete, onContinu
     {!!error && <T c={c} color={c.danger}>{error}</T>}
     <Action c={c} label="Verify" onPress={() => { if (code === '482190') onComplete(); else setError('Enter the demo code 482190.'); }} />
     <Card c={c} tint><Note c={c}>This code only signs you in. Identity verification is a separate check for restricted conversations.</Note></Card>
-  </Content></Page>;
+  </AuthModalFrame>;
   const signup = mode === 'signup';
   return <Page c={c} brand back={back}><Content>
-    <Illustration c={c} />
-    <View style={{ alignItems: 'center', gap: 4, paddingVertical: 8 }}>
-      <T c={c} size={23} weight="bold">{signup ? 'Create your account' : 'Welcome to komment'}</T>
-      <Note c={c}>Discover conversations. Join discussions. Stay anonymous.</Note>
+    <View style={{ width: '100%', maxWidth: 520, alignSelf: 'center', paddingVertical: 10 }}>
+      <Card c={c} style={{ gap: 12, borderWidth: 1, borderColor: c.line, padding: 22 }}>
+        {!signup && <Illustration c={c} />}
+        <View style={{ alignItems: 'center', gap: 4, paddingVertical: 4 }}>
+          <T c={c} size={23} weight="bold">{signup ? 'Create your account' : 'Welcome to komment'}</T>
+          <Note c={c}>Discover conversations. Join discussions. Stay anonymous.</Note>
+        </View>
+        <Field c={c} label="Email or phone number" value={identifier} onChangeText={setIdentifier} placeholder="you@example.com or +234 …" autoCapitalize="none" />
+        <View style={{ gap: 6 }}><Field c={c} label="Password" value={password} onChangeText={setPassword} secureTextEntry={!show} placeholder="Demo password" />
+          <Pressable onPress={() => setShow(!show)} style={{ alignSelf: 'flex-end' }}><T c={c} color={c.primary} size={12}>{show ? 'Hide' : 'Show'}</T></Pressable></View>
+        <Section c={c}>Demo account</Section>
+        <Wrap>{PEOPLE.map(p => <Chip c={c} key={p.id} label={p.label} active={account === p.id} onPress={() => setAccount(p.id)} />)}</Wrap>
+        <Note c={c}>Use sample details. This prototype does not create a real account.</Note>
+        {!!error && <T c={c} color={c.danger}>{error}</T>}
+        <Action c={c} label={signup ? 'Create account' : 'Sign in'} onPress={begin} />
+        <Pressable onPress={() => onMode(signup ? 'signin' : 'signup')}><T c={c} color={c.primary} weight="medium" style={{ textAlign: 'center' }}>
+          {signup ? 'Already have an account? Sign in' : "Don't have an account? Sign up"}</T></Pressable>
+      </Card>
     </View>
-    <Field c={c} label="Email or phone number" value={identifier} onChangeText={setIdentifier} placeholder="you@example.com or +234 …" autoCapitalize="none" />
-    <View style={{ gap: 6 }}><Field c={c} label="Password" value={password} onChangeText={setPassword} secureTextEntry={!show} placeholder="Demo password" />
-      <Pressable onPress={() => setShow(!show)} style={{ alignSelf: 'flex-end' }}><T c={c} color={c.primary} size={12}>{show ? 'Hide' : 'Show'}</T></Pressable></View>
-    <Section c={c}>Demo account</Section>
-    <Wrap>{PEOPLE.map(p => <Chip c={c} key={p.id} label={p.label} active={account === p.id} onPress={() => setAccount(p.id)} />)}</Wrap>
-    <Note c={c}>Use sample details. This prototype does not create a real account.</Note>
-    {!!error && <T c={c} color={c.danger}>{error}</T>}
-    <Action c={c} label={signup ? 'Create account' : 'Sign in'} onPress={begin} />
-    <Pressable onPress={() => onMode(signup ? 'signin' : 'signup')}><T c={c} color={c.primary} weight="medium" style={{ textAlign: 'center' }}>
-      {signup ? 'Already registered? Sign in' : 'New here? Create an account'}</T></Pressable>
-    <Action c={c} secondary label="Continue as guest" onPress={onContinue} />
-    <Note c={c}>Guests can join nearby PG conversations.</Note>
   </Content></Page>;
 }
 
@@ -117,7 +174,7 @@ export function VerificationFlow({ c, mode, draft, back, onMode, onVerified, onR
   ];
   const [doc, setDoc] = useState(0);
   const [captured, setCaptured] = useState(false);
-  if (mode === 'verifyPrompt') return <Sheet c={c}>
+  if (mode === 'verifyPrompt') return <Sheet c={c} onDismiss={onPromptCancel}>
     <T c={c} size={21} weight="bold">Verify your age to publish</T>
     <Note c={c}>Restricted conversations need a private ID check before they go live.</Note>
     {['Add a photo of your ID', 'Take a quick selfie to match it', 'Checked privately, never shown publicly'].map((t, i) =>
@@ -183,21 +240,54 @@ export function VerificationFlow({ c, mode, draft, back, onMode, onVerified, onR
   </Content></Page>;
 }
 
-export function Profile({ c, back, person, theme, settings, onDetail, onSignIn, onSignOut, onVerify, onAdvance }) {
+function ProfileAvatar({ c, photo, onEditPhoto, size = 59 }) {
+  return <View style={{ width: size, height: size, position: 'relative' }}>
+    <View style={{ width: size, height: size, borderRadius: size / 2, overflow: 'hidden', backgroundColor: '#6842DB', alignItems: 'center', justifyContent: 'center' }}>
+      {photo ? <Image source={{ uri: photo }} contentFit="cover" style={{ width: size, height: size }} /> : <Icon name="person" color="#fff" size={size * .48} />}
+    </View>
+    {!!onEditPhoto && <Pressable accessibilityRole="button" accessibilityLabel="Edit profile picture" onPress={onEditPhoto}
+      style={{ position: 'absolute', right: -4, bottom: -3, width: Math.max(28, size * .34), height: Math.max(28, size * .34), borderRadius: 20,
+        backgroundColor: c.button, borderWidth: 2, borderColor: c.surface, alignItems: 'center', justifyContent: 'center' }}>
+      <Icon name="camera" color="#fff" size={Math.max(13, size * .17)} />
+    </Pressable>}
+  </View>;
+}
+
+export function Profile({ c, back, person, theme, settings, onDetail, onSignIn, onSignOut, onVerify, onAdvance, photo, onEditPhoto,
+  profileVisibility = 'private', onToggleProfileVisibility }) {
   const appearance = { device: 'Follow device', light: 'Light', dark: 'Dark' }[theme];
   const group = (title, children) => <><Section c={c}>{title}</Section><Card c={c} style={{ paddingVertical: 4, gap: 0 }}>{children}</Card></>;
   return <Page c={c} title={person ? 'My profile' : 'Settings'} back={back}><Content paddingBottom={100}>
     <Card c={c} style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-      <View style={{ width: 59, height: 59, borderRadius: 30, backgroundColor: '#6842DB', alignItems: 'center', justifyContent: 'center' }}>
-        <Icon name="person" color="#fff" size={28} /></View>
+      <ProfileAvatar c={c} photo={photo} onEditPhoto={onEditPhoto} />
       <View style={{ flex: 1, gap: 4 }}>
         <T c={c} size={17} weight="bold">{person ? 'Komment Member' : 'Browsing as a guest'}</T>
         <Note c={c}>{person ? 'Account · anonymous' : 'Join nearby PG conversations.'}</Note>
         {person && <Badge c={c} label={person.verified ? 'Identity verified' : 'Unverified'} tone={person.verified ? 'aqua' : 'violet'} />}
       </View>
     </Card>
+    <Section c={c}>About you</Section>
+    <Card c={c} style={{ gap: 12 }}>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 14 }}>
+        <View style={{ flex: 1, gap: 3 }}><T c={c} weight="medium">Display name</T><Note c={c}>Your name is private in public conversations.</Note></View>
+        <T c={c} size={13} style={{ maxWidth: '45%', textAlign: 'right' }}>{person?.label || 'Guest'}</T>
+      </View>
+      <View style={{ height: 1, backgroundColor: c.line }} />
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 14 }}>
+        <View style={{ flex: 1, gap: 3 }}><T c={c} weight="medium">Public identity</T><Note c={c}>How you appear in conversations.</Note></View>
+        <T c={c} size={13}>Numbered user</T>
+      </View>
+    </Card>
+    <Section c={c}>Account verification</Section>
+    <Card c={c} style={{ gap: 12 }}>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 12 }}><T c={c} style={{ flex: 1 }}>Sign-in contact</T><T c={c} size={12} color={c.muted}>{person ? 'Private' : 'Add after sign in'}</T></View>
+      <View style={{ height: 1, backgroundColor: c.line }} />
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 12 }}><T c={c} style={{ flex: 1 }}>Age eligibility</T><T c={c} size={12} color={c.muted}>{person?.verified ? 'Confirmed · 18+' : 'Not confirmed'}</T></View>
+      <View style={{ height: 1, backgroundColor: c.line }} />
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 12 }}><T c={c} style={{ flex: 1 }}>Identity verification</T><T c={c} size={12} color={person?.verified ? c.live : c.muted}>{person?.verified ? 'Verified' : 'Not verified'}</T></View>
+    </Card>
     {person && <><T c={c} size={11} color={c.muted} weight="medium">PRIVATE ACCOUNT INFORMATION</T>
-      <Note c={c}>Your identity stays private in conversations. You appear as a numbered user.</Note>
+      <Note c={c}>Your group identity remains numbered. Public profile details appear only after someone opens your profile.</Note>
       {group('Account', <>
         <SettingRow c={c} label="Identity verification" value={person.verified ? 'Verified' : 'Unverified'} icon="checkmark-circle" onPress={onVerify} />
         <SettingRow c={c} label="Age eligibility" value={person.verified ? '18+' : 'Unverified'} icon="calendar" onPress={() => onDetail('Age eligibility')} />
@@ -210,6 +300,8 @@ export function Profile({ c, back, person, theme, settings, onDetail, onSignIn, 
       <SettingRow c={c} label="Location permissions" value="While using" icon="location" onPress={() => onDetail('Location & privacy')} last />
     </>)}
     {person && group('Privacy & safety', <>
+      <SettingRow c={c} label="Profile visibility" value={profileVisibility === 'public' ? 'Public' : 'Private'}
+        icon={profileVisibility === 'public' ? 'eye' : 'lock-closed'} onPress={onToggleProfileVisibility} />
       <SettingRow c={c} label="Blocked users" icon="ban" onPress={() => onDetail('Blocked users')} />
       <SettingRow c={c} label="Report history" value="None" icon="flag" onPress={() => onDetail('Report history')} />
       <SettingRow c={c} label="Privacy information" icon="lock-closed" onPress={() => onDetail('Privacy information')} last />
@@ -221,6 +313,69 @@ export function Profile({ c, back, person, theme, settings, onDetail, onSignIn, 
       <Action c={c} secondary label="Reset demo location" onPress={() => onDetail('Reset location')} />
     </Card>
   </Content></Page>;
+}
+
+export function WebProfilePane({ c, person, onBack, onSignIn, onVerify, onSignOut, photo, onEditPhoto,
+  profileVisibility = 'private', onToggleProfileVisibility }) {
+  const verified = Boolean(person?.verified);
+  const identityRows = [
+    ['Display name', person?.label || 'Guest', 'Shown on your profile'],
+    ['Sign-in contact', person ? 'Managed during sign in' : 'Not linked', 'Never shown in conversations'],
+    ['Age eligibility', person ? (verified ? 'Confirmed · 18+' : 'Needs confirmation') : 'Confirm when you create an account', 'Your full birth date is not shown'],
+    ['Identity verification', person ? (verified ? 'Verified' : 'Not verified') : 'Available after sign in', 'Verification status only is shown'],
+  ];
+  return <Page c={c} header={<View style={{ minHeight: 68, paddingHorizontal: 24, flexDirection: 'row', alignItems: 'center', gap: 14, borderBottomWidth: 1, borderBottomColor: c.line }}>
+    <Pressable accessibilityRole="button" accessibilityLabel="Back to settings" onPress={onBack} style={{ width: 30, height: 40, alignItems: 'center', justifyContent: 'center' }}>
+      <Icon name="close" color={c.text} size={22} />
+    </Pressable>
+    <T c={c} size={19} weight="medium">Profile</T>
+  </View>}>
+    <Content paddingHorizontal={30} paddingBottom={40}>
+      <View style={{ width: '100%', maxWidth: 820, alignSelf: 'center', gap: 16, paddingTop: 8 }}>
+        <Card c={c} style={{ minHeight: 190, justifyContent: 'flex-end', padding: 22, overflow: 'hidden', backgroundColor: c.soft }}>
+          <View style={{ position: 'absolute', left: 0, right: 0, top: 0, height: 92, backgroundColor: c.tint }} />
+          <View style={{ marginTop: 34, marginBottom: 10 }}><ProfileAvatar c={c} photo={photo} onEditPhoto={onEditPhoto} size={92} /></View>
+          <T c={c} size={22} weight="bold">{person?.label || 'Guest profile'}</T>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 3 }}>
+            <T c={c} size={13} color={c.muted}>{person ? 'Komment account' : 'Browsing as a guest'}</T>
+            {person && <Badge c={c} label={verified ? 'Verified' : 'Verification needed'} tone={verified ? 'aqua' : 'violet'} />}
+          </View>
+        </Card>
+
+        <View style={{ gap: 8 }}>
+          <T c={c} size={17} weight="bold">About</T>
+          <Card c={c}><T c={c}>Your numbered identity stays in group conversations. People can open your profile to see the details you share.</T></Card>
+        </View>
+
+        {person && <View style={{ gap: 8 }}>
+          <T c={c} size={17} weight="bold">Profile visibility</T>
+          <Card c={c}>
+            <Toggle c={c} label={profileVisibility === 'public' ? 'Public profile' : 'Private profile'}
+              value={profileVisibility === 'public'} onChange={onToggleProfileVisibility} />
+            <T c={c} size={13} color={c.muted}>{profileVisibility === 'public'
+              ? 'Your profile picture and details can be opened from a conversation.'
+              : 'Your picture and details stay hidden. People can still send you a message request.'}</T>
+          </Card>
+        </View>}
+
+        <View style={{ gap: 8 }}>
+          <T c={c} size={17} weight="bold">Account information</T>
+          <Card c={c} style={{ paddingVertical: 5, gap: 0 }}>
+            {identityRows.map(([label, value, help], index) => <View key={label} style={{ minHeight: 66, flexDirection: 'row', alignItems: 'center', gap: 12,
+              borderBottomWidth: index === identityRows.length - 1 ? 0 : 1, borderBottomColor: c.line }}>
+              <View style={{ flex: 1, gap: 2 }}><T c={c} weight="medium">{label}</T><T c={c} size={11} color={c.muted}>{help}</T></View>
+              <T c={c} size={12} color={label === 'Identity verification' && verified ? c.live : c.muted} style={{ maxWidth: '48%', textAlign: 'right' }}>{value}</T>
+            </View>)}
+          </Card>
+        </View>
+
+        {!person ? <Action c={c} label="Sign in or create account" onPress={onSignIn} /> : <>
+          {!verified && <Action c={c} label="Verify identity" onPress={onVerify} />}
+          <Action c={c} secondary label="Sign out" onPress={onSignOut} />
+        </>}
+      </View>
+    </Content>
+  </Page>;
 }
 
 export function SettingsDetail({ c, detail, back, theme, setTheme, settings, setSettings, onReset }) {

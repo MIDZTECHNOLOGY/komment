@@ -1,5 +1,6 @@
 import React, { useEffect, useImperativeHandle, useRef, useState } from 'react';
-import { Image, Pressable, Text, TextInput, View, StyleSheet, Switch } from 'react-native';
+import { Platform, Pressable, Text, TextInput, View, StyleSheet, Switch } from 'react-native';
+import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus, useAudioRecorder, useAudioRecorderState } from 'expo-audio';
@@ -155,6 +156,11 @@ function Player({ uri, c, autoplay = false, volume = 1, onLongPress, sent = fals
   const voiceColor = sent ? '#FFFFFF' : c.primary;
   return <View style={[s.audio, { backgroundColor: sent ? c.button : c.soft, width: '100%' }, style]}>
     <Pressable onPress={toggle} onLongPress={onLongPress} delayLongPress={450}
+      onKeyDown={event => {
+        if (Platform.OS !== 'web' || event.repeat || ![' ', 'Spacebar'].includes(event.key) && event.code !== 'Space') return;
+        event.preventDefault();
+        void toggle();
+      }}
       accessibilityRole="button" accessibilityLabel={playing ? 'Pause voice note' : 'Play voice note'}
       style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 9 }}>
       <Icon name={playing ? 'pause-circle' : 'play-circle'} color={voiceColor} size={30} />
@@ -232,7 +238,6 @@ export const Recorder = React.forwardRef(function Recorder({ c, onSend, onStateC
       setBusy(false);
     }
   };
-  useImperativeHandle(ref, () => ({ sendIfReady: finishAndSend }), [finishAndSend]);
   const toggle = async () => {
     if (busyState.current || pending.current) return;
     busyState.current = true;
@@ -261,8 +266,15 @@ export const Recorder = React.forwardRef(function Recorder({ c, onSend, onStateC
     } catch { setError('Could not record audio. Check microphone access.'); }
     finally { busyState.current = false; setBusy(false); }
   };
+  useImperativeHandle(ref, () => ({ sendIfReady: finishAndSend, toggleRecording: toggle }), [finishAndSend, toggle]);
   return <View>
     <Pressable onPress={toggle} disabled={busy || !!pendingUri}
+      onKeyDown={event => {
+        if (Platform.OS !== 'web' || event.repeat || ![' ', 'Spacebar'].includes(event.key) && event.code !== 'Space') return;
+        event.preventDefault();
+        event.stopPropagation();
+        void toggle();
+      }}
       accessibilityRole="button" accessibilityLabel={pendingUri ? 'Voice note ready to retry with send' : sessionActive ? paused ? 'Resume recording' : 'Pause recording' : 'Record voice note'}
       style={[s.mic, { backgroundColor: sessionActive && !paused ? '#D64568' : c.soft }]}>
       <Icon name={pendingUri ? 'cloud-upload-outline' : sessionActive ? paused ? 'play' : 'pause' : 'mic'}
@@ -276,7 +288,7 @@ export const Recorder = React.forwardRef(function Recorder({ c, onSend, onStateC
 
 export function MessageImage({ uri, style, accessibilityLabel = 'Attached image' }) {
   if (!uri) return null;
-  return <Image source={{ uri }} accessibilityLabel={accessibilityLabel} resizeMode="cover"
+  return <Image source={{ uri }} accessibilityLabel={accessibilityLabel} contentFit="cover" cachePolicy="memory-disk" transition={100}
     style={[{ width: 210, height: 170, borderRadius: 16, backgroundColor: '#D9D1E8' }, style]} />;
 }
 

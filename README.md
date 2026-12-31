@@ -1,6 +1,6 @@
 # komment
 
-Android-first Expo SDK 57 prototype for anonymous, location-based conversations at UNILAG.
+Android-first Expo SDK 58 prototype for anonymous, location-based conversations at UNILAG.
 
 See the [prototype delivery plan](./docs/PROTOTYPE_DELIVERY_PLAN.md) for the January 31 target and weekly tasks, and the [demo test guide](./docs/DEMO_TEST_GUIDE.md) for current phone-and-PC checks.
 
@@ -14,6 +14,10 @@ npm.cmd run preview
 
 Scan the QR code with a compatible Expo Go installation. Expo Go displays a bundled, interactive UNILAG campus map. It needs no tile server or map key. The location button needs location permission. The native Google map is used in an Android development or standalone build with the configuration described below.
 
+## Web preview
+
+Start `npm.cmd run web` to launch the shared demo sync service, Expo Go server, and web preview together. Open the printed browser URL and use the QR code from that same terminal for Expo Go on the phone. Both clients then use the same local database and sync token. Stop any older `dev:sync` or `web` server first so the shared service can claim port 3001. Create a browser export with `npm.cmd run web:export`; the output is written to `dist/`. A successful export does not replace a browser runtime check; see the [web build notes](./docs/WEB_BUILD_NOTES_2026-12-30.md).
+
 ## Test shared messages and offline text
 
 From the `komment` folder, run
@@ -22,13 +26,13 @@ From the `komment` folder, run
 npm.cmd run dev:sync
 ```
 
-This starts the demo sync service and Expo Go together. Connect both phones and the computer to the same Wi-Fi network, then scan the QR code on both phones. The map should show **Demo sync · online**.
+This starts the demo sync service, Expo Go server and web preview together. Connect the phone and PC to the same Wi-Fi, open the web URL printed in the terminal, and scan the QR code from that same terminal in Expo Go. Both screens should show **Demo sync · online** and share the same conversations.
 
 1. Sign in on one phone with Demo account A and on the other with Demo account B. Use any sample email, a password of at least four characters, and code `482190`.
 2. Create a conversation on the first phone.
 3. Open it on the second phone and send text and voice notes in both directions. Updates appear within a few seconds.
 
-The service saves demo conversations in `server/data/state.json`. The local preview command `npm.cmd run preview` still works independently.
+The service saves demo conversations in `server/data/state.json`. The standalone `npm.cmd run preview` command still works independently, but it uses local sample data rather than the shared sync service.
 
 In demo sync mode, text that cannot reach the service stays in the phone's app documents and appears in the conversation with a small pending clock. Messages retry automatically and send when the service is reachable again. The demo uses polling and a local snapshot, so test messages with fictional text.
 
@@ -110,4 +114,4 @@ npm.cmd test
 npm.cmd run design:build
 ```
 
-For an Android development build, set `GOOGLE_MAPS_ANDROID_API_KEY` in the local environment or an untracked `.env` file before building. See the [Expo SDK 57 maps guide](https://docs.expo.dev/versions/v57.0.0/sdk/map-view/). With Android development tooling installed, run `npx.cmd expo run:android` and then `npm.cmd start`.
+For an Android development build, set `GOOGLE_MAPS_ANDROID_API_KEY` in the local environment or an untracked `.env` file before building. See the [Expo SDK 58 maps guide](https://docs.expo.dev/versions/v58.0.0/sdk/map-view/). With Android development tooling installed, run `npx.cmd expo run:android` and then `npm.cmd start`.

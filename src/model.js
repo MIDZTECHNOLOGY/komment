@@ -8,6 +8,7 @@ const BLUETOOTH_RADIUS_METERS = 10;
 const CAMPUS = { latitude: 6.5158, longitude: 3.3903 };
 const CATEGORIES = ['Education', 'Technology', 'Sports', 'Entertainment', 'Relationships', 'Campus life'];
 const TAGS = ['Study', 'Events', 'Music', 'Health', 'Adult', 'Politics'];
+const EMOJI_REACTION_PATTERN = /^(?:\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?(?:\u200D\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?)*|\p{Regional_Indicator}{2}|[0-9#*]\uFE0F?\u20E3)$/u;
 const PEOPLE = [
   { id: 'a', label: 'Demo account A', age: 22, audience: 'Women', verified: true },
   { id: 'b', label: 'Demo account B', age: 21, audience: 'Men', verified: true },
@@ -53,6 +54,10 @@ function seed(now = Date.now()) {
     make('library', 'Student Transport Discussion', 'Campus life',
       { latitude: 6.51584, longitude: 3.39032 }, ['a', 'b', 'c', 'u4', 'u5', 'u6', 'u7', 'u8'],
       ['Is the 4pm shuttle still running this week?', 'Still waiting at the gate. No sign of it yet.'], 'library', 1, ['c', 'u8']),
+    make('hot-gist', 'Campus Hot Gist', 'Campus life',
+      { latitude: 6.51635, longitude: 3.38915 }, ['a', 'b', 'c', 'u4', 'u5', 'u6', 'u7', 'u8', 'u9', 'u10', 'u11'],
+      ['Hot gist by the north gate: the shuttle queue is building up.', 'Two buses just arrived; the line is moving now.', 'Anyone still waiting? Share a live update here.'],
+      'hot-gist', 0, ['c', 'u8', 'u11']),
     make('campus', 'Late Night Food Runs', 'Campus life',
       { latitude: 6.51584, longitude: 3.39032 }, ['b', 'a'],
       ['Who is selling jollof near the bus stop today?'], 'library', 8),
@@ -113,6 +118,20 @@ function resolveDmRequest(t, actor, accepted, now = Date.now()) {
   if (t.kind !== 'dm' || t.dmStatus !== 'pending' || t.recipient !== actor) return t;
   return { ...t, dmStatus: accepted ? 'active' : 'declined',
     members: accepted ? [...new Set([t.requester, t.recipient])] : t.members, updatedAt: now };
+}
+
+function reactToMessage(t, messageId, actor, emoji, now = Date.now()) {
+  const message = (t.messages || []).find(item => item.id === messageId);
+  if (!message || !t.members.includes(actor)) return t;
+  const reactions = { ...(message.reactions || {}) };
+  if (reactions[actor] === emoji) delete reactions[actor];
+  else reactions[actor] = emoji;
+  return { ...t, updatedAt: now, messages: t.messages.map(item => item.id === messageId
+    ? { ...item, reactions } : item) };
+}
+
+function isEmojiReaction(value) {
+  return typeof value === 'string' && value.length <= 64 && EMOJI_REACTION_PATTERN.test(value);
 }
 
 function resolveJoinRequest(t, id, approved, now = Date.now()) {
@@ -192,4 +211,4 @@ function tick(t, now) {
 }
 
 module.exports = { DAY, VOTE_TIME, INTERNET_RADIUS_METERS, NEARBY_RADIUS_METERS, CREATE_RADIUS_METERS, BLUETOOTH_RADIUS_METERS, CAMPUS, CATEGORIES, TAGS, PEOPLE, distance, classify,
-  eligible, seed, visibleTopics, groupPlaces, join, requestJoin, createDmRequest, resolveDmRequest, resolveJoinRequest, removeMember, extend, startBallot, requestDeletion, startKeepOpenVote, castVote, tick };
+  eligible, seed, visibleTopics, groupPlaces, join, requestJoin, createDmRequest, resolveDmRequest, reactToMessage, isEmojiReaction, resolveJoinRequest, removeMember, extend, startBallot, requestDeletion, startKeepOpenVote, castVote, tick };

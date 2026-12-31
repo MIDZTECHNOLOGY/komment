@@ -17,6 +17,8 @@ function mergeOutbox(topics, outbox, actor) {
       !topic.messages.some(message => message.id === item.action.data.id));
     if (!items.length) return topic;
     const messages = items.map(item => ({ id: item.action.data.id, author: actor, text: item.action.data.text,
+      ...(item.action.data.replyTo ? { replyTo: item.action.data.replyTo } : {}),
+      mentionIds: item.action.data.mentionIds || [],
       createdAt: item.createdAt, pending: item.status, error: item.error }));
     return { ...topic, messages: [...topic.messages, ...messages],
       updatedAt: Math.max(topic.updatedAt, ...messages.map(m => m.createdAt)) };

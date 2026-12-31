@@ -64,7 +64,7 @@
 - Expanded topic search into a wide field with top-conversation suggestions, a Search action and a back action that returns to the Conversations list. Group-conversation back navigation now remembers whether the conversation opened from the map or Conversations list; Android hardware Back follows the current screen’s visible back behavior.
 - Replaced the map’s always-visible attribution strip with a compact info control that opens OpenFreeMap/OpenMapTiles/OpenStreetMap credits and the OSM license link.
 - Made the status-bar color/style and Android navigation-button style follow the app theme. Expo Go may retain Android’s system contrast backdrop; verify both themes on the phone and confirm the backdrop behavior in a native build before marking system-bar blending complete.
-- **Moved to 29 December:** phone/PC verification of DM request visibility and group lockout, plus checks of expanded search, entry-aware/hardware Back, map-credit access and light/dark system-bar appearance. The Play tester pool still needs to be identified; Play signup/payment and Apple ID remain external blockers.
+- **Moved to 29 December:** phone/PC verification of DM request visibility and group lockout, plus checks of expanded search, entry-aware/hardware Back, map-credit access, light/dark system-bar appearance, and the new app-styled popup alerts in both themes. A step-by-step plan and result table are in [`TEST_PLAN_2026-12-29.md`](docs/TEST_PLAN_2026-12-29.md). The Play tester pool still needs to be identified; Play signup/payment and Apple ID remain external blockers.
 
 ## 25 December outbox check (completed)
 

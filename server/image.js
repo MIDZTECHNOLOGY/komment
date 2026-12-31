@@ -14,11 +14,12 @@ function handleImage(req, res, directory) {
   if (url.pathname === '/images' && req.method === 'POST') {
     const extension = String(url.searchParams.get('extension') || '').toLowerCase();
     if (!Object.hasOwn(IMAGE_TYPES, extension)) { json(res, 400, { error: 'Unsupported image format.' }); return true; }
+    if (Number(req.headers['content-length']) > MAX_IMAGE_BYTES) { json(res, 413, { error: 'Images must be under 8 MB.' }); req.destroy(); return true; }
     const chunks = [];
     let length = 0;
     req.on('data', chunk => {
       length += chunk.length;
-      if (length > MAX_IMAGE_BYTES) req.destroy();
+      if (length > MAX_IMAGE_BYTES) { json(res, 413, { error: 'Images must be under 8 MB.' }); req.destroy(); }
       else chunks.push(chunk);
     });
     req.on('end', () => {

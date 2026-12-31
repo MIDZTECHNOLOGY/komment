@@ -1,8 +1,12 @@
 import React from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, View } from 'react-native';
+import { KeyboardAvoidingView, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Brand, Icon, T } from './ui';
 
+export const BackNavigation = React.createContext(null);
+
 export function Page({ c, title, back, brand = false, children, subtitle, actions, header }) {
+  const navigation = React.useContext(BackNavigation);
+  React.useLayoutEffect(() => back && navigation ? navigation.register(back) : undefined, [navigation, back]);
   return <KeyboardAvoidingView style={{ flex: 1, backgroundColor: c.bg }} behavior="padding">
     {header || <View style={{ minHeight: 68, paddingHorizontal: 24, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
       {back && <Pressable accessibilityLabel="Go back" onPress={back} style={{ paddingVertical: 8, paddingRight: 5 }}>
@@ -16,8 +20,8 @@ export function Page({ c, title, back, brand = false, children, subtitle, action
   </KeyboardAvoidingView>;
 }
 
-export function Content({ children, paddingBottom = 32 }) {
-  return <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 24, paddingBottom, gap: 12 }}>
+export function Content({ children, paddingBottom = 32, paddingHorizontal = 24 }) {
+  return <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal, paddingBottom, gap: 12 }}>
     {children}
   </ScrollView>;
 }
@@ -30,11 +34,13 @@ export function Note({ c, children }) {
 export function Wrap({ children }) {
   return <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{children}</View>;
 }
-export function Sheet({ c, children }) {
-  return <View style={{ position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, justifyContent: 'flex-end', backgroundColor: '#100C2080' }}>
+export function Sheet({ c, children, onDismiss }) {
+  return <Modal transparent visible animationType="fade" onRequestClose={() => onDismiss?.()}>
+  <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: '#100C2080' }}>
+    <Pressable accessibilityLabel="Dismiss popup" style={StyleSheet.absoluteFill} onPress={() => onDismiss?.()} />
     <View style={{ backgroundColor: c.surface, borderTopLeftRadius: 28, borderTopRightRadius: 28, padding: 24, gap: 12 }}>
       <View style={{ alignSelf: 'center', width: 40, height: 5, borderRadius: 5, backgroundColor: c.muted, marginBottom: 4 }} />
       {children}
     </View>
-  </View>;
+  </View></Modal>;
 }

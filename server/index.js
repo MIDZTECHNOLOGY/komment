@@ -1,20 +1,34 @@
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
+const { timingSafeEqual } = require('node:crypto');
 const { initialState, advanceState, applyAction } = require('../src/onlineState');
+const { seed } = require('../src/model');
 const { isVoiceId } = require('../src/voiceFormats');
 const { isImageId } = require('../src/imageFormats');
 const { handleVoice } = require('./voice');
 const { handleImage } = require('./image');
 
-function createSyncServer({ dataFile = path.join(__dirname, 'data', 'state.json') } = {}) {
+function createSyncServer({ dataFile = path.join(__dirname, 'data', 'state.json'), token = process.env.KOMMENT_SYNC_TOKEN || '' } = {}) {
   const dataDirectory = path.dirname(dataFile);
   const voiceDirectory = path.join(dataDirectory, 'voice');
   const imageDirectory = path.join(dataDirectory, 'images');
   const offlineFlag = path.join(dataDirectory, '.demo-offline');
-  let state = fs.existsSync(dataFile) ? JSON.parse(fs.readFileSync(dataFile, 'utf8')) : initialState();
+  const hasPersistedState = fs.existsSync(dataFile);
+  const loadedState = hasPersistedState ? JSON.parse(fs.readFileSync(dataFile, 'utf8')) : null;
+  let state = loadedState || initialState();
+  if (!state.profiles || !state.readPositions) state = { ...state,
+    profiles: state.profiles || {}, readPositions: state.readPositions || {} };
   // Rename the persisted boundary test without dropping any saved messages or membership.
   state = migrateLegacyBoundaryTopic(state);
+  state = ensureHotGistConversation(state);
+  state = ensureActiveMapDemoConversations(state);
+  if (hasPersistedState && state !== loadedState) {
+    fs.mkdirSync(dataDirectory, { recursive: true });
+    const temporary = dataFile + '.tmp';
+    fs.writeFileSync(temporary, JSON.stringify(state));
+    fs.renameSync(temporary, dataFile);
+  }
   function save(next) {
     if (next === state) return;
     purgeRemovedConversationMedia(state, next, voiceDirectory, imageDirectory);
@@ -29,10 +43,26 @@ function createSyncServer({ dataFile = path.join(__dirname, 'data', 'state.json'
     res.end(JSON.stringify(body));
   }
   return http.createServer((req, res) => {
+    // Local web preview and Expo Go run on different origins but share this one demo service.
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    res.setHeader('Access-Control-Max-Age', '600');
+    if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return; }
     if (fs.existsSync(offlineFlag)) { req.socket.destroy(); return; }
+    const requestUrl = new URL(req.url, 'http://localhost');
+    const protectedRequest = requestUrl.pathname === '/state' || requestUrl.pathname === '/actions' ||
+      (req.method === 'POST' && ['/voice', '/images'].includes(requestUrl.pathname));
+    if (token && protectedRequest) {
+      const supplied = /^Bearer (.+)$/.exec(req.headers.authorization || '')?.[1] || '';
+      const expectedBytes = Buffer.from(token);
+      const suppliedBytes = Buffer.from(supplied);
+      if (suppliedBytes.length !== expectedBytes.length || !timingSafeEqual(suppliedBytes, expectedBytes)) {
+        reply(res, 401, { error: 'Demo sync access denied.' }); return;
+      }
+    }
     if (handleVoice(req, res, voiceDirectory)) return;
     if (handleImage(req, res, imageDirectory)) return;
-    const requestUrl = new URL(req.url, 'http://localhost');
     if (req.method === 'GET' && requestUrl.pathname === '/state') {
       try { save(advanceState(state, Date.now())); reply(res, 200, stateForActor(state, requestUrl.searchParams.get('actor') || 'guest')); }
       catch { reply(res, 500, { error: 'Could not save the demo state.' }); }
@@ -42,10 +72,19 @@ function createSyncServer({ dataFile = path.join(__dirname, 'data', 'state.json'
       reply(res, 404, { error: 'Not found.' }); return;
     }
     let body = '';
+    if (Number(req.headers['content-length']) > 16384) {
+      reply(res, 413, { error: 'Request is too large.' });
+      req.destroy(); return;
+    }
+    let length = 0;
     req.setEncoding('utf8');
     req.on('data', chunk => {
+      length += Buffer.byteLength(chunk);
+      if (length > 16384) {
+        reply(res, 413, { error: 'Request is too large.' });
+        req.destroy(); return;
+      }
       body += chunk;
-      if (body.length > 16384) req.destroy();
     });
     req.on('end', () => {
       let action;
@@ -59,6 +98,9 @@ function createSyncServer({ dataFile = path.join(__dirname, 'data', 'state.json'
         if (action.type === 'send' && action.data?.imageId &&
           (!isImageId(action.data.imageId) || !fs.existsSync(path.join(imageDirectory, action.data.imageId))))
           throw new Error('Image not found.');
+        if (action.type === 'profileUpdate' && action.data?.photoId &&
+          (!isImageId(action.data.photoId) || !fs.existsSync(path.join(imageDirectory, action.data.photoId))))
+          throw new Error('Profile image not found.');
         save(applyAction(state, action));
         reply(res, 200, stateForActor(state, action.actor));
       } catch (error) {
@@ -69,7 +111,18 @@ function createSyncServer({ dataFile = path.join(__dirname, 'data', 'state.json'
 }
 
 function stateForActor(state, actor) {
-  return { ...state, topics: state.topics.filter(topic => topic.kind !== 'dm' ||
+  const visibleProfileIds = new Set([actor]);
+  for (const [id, profile] of Object.entries(state.profiles || {}))
+    if (profile.visibility === 'public') visibleProfileIds.add(id);
+  for (const topic of state.topics) if (topic.kind === 'dm' && topic.dmStatus === 'active' &&
+    (topic.requester === actor || topic.recipient === actor)) {
+    visibleProfileIds.add(topic.requester);
+    visibleProfileIds.add(topic.recipient);
+  }
+  const profiles = Object.fromEntries([...visibleProfileIds]
+    .map(id => [id, state.profiles?.[id] || { visibility: 'private' }]));
+  const readPositions = Object.fromEntries(Object.entries(state.readPositions || {}).filter(([key]) => key.startsWith(actor + ':')));
+  return { ...state, profiles, readPositions, capabilities: { replyTo: true, mentions: true, reactions: true }, topics: state.topics.filter(topic => topic.kind !== 'dm' ||
     topic.requester === actor || topic.recipient === actor || topic.members?.includes(actor)) };
 }
 
@@ -112,8 +165,34 @@ function migrateLegacyBoundaryTopic(state) {
   return changed ? { ...state, topics } : state;
 }
 
+function ensureHotGistConversation(state, now = Date.now()) {
+  if (state.topics.some(topic => topic.id === 'hot-gist')) return state;
+  const demo = seed(now).find(topic => topic.id === 'hot-gist');
+  if (!demo) return state;
+  return { ...state, revision: (state.revision || 0) + 1, topics: [...state.topics, demo] };
+}
+
+function ensureActiveMapDemoConversations(state, now = Date.now()) {
+  const live = topic => !topic.closed && (topic.expiresAt > now || (topic.ballot && topic.ballot.endsAt > now));
+  const topics = [...state.topics];
+  let changed = false;
+  for (const template of seed(now).filter(topic => ['library', 'campus', 'sports', 'tech'].includes(topic.id))) {
+    if (topics.some(topic => topic.id === template.id && live(topic))) continue;
+    const id = 'map-demo-' + template.id;
+    if (topics.some(topic => topic.id === id)) continue;
+    const point = template.id === 'campus'
+      ? { latitude: template.point.latitude - .0007, longitude: template.point.longitude + .0014 }
+      : template.point;
+    topics.push({ ...template, id, placeId: id, point, updatedAt: now, expiresAt: now + 24 * 60 * 60 * 1000,
+      messages: template.messages.map((message, index) => ({ ...message, id: id + '-m' + index })) });
+    changed = true;
+  }
+  return changed ? { ...state, revision: (state.revision || 0) + 1, topics } : state;
+}
+
 if (require.main === module) {
   const port = Number(process.env.PORT || 3001);
   createSyncServer().listen(port, '0.0.0.0', () => console.log('komment demo sync listening on port ' + port));
 }
-module.exports = { createSyncServer, migrateLegacyBoundaryTopic, purgeRemovedConversationMedia };
+module.exports = { createSyncServer, migrateLegacyBoundaryTopic, ensureHotGistConversation,
+  ensureActiveMapDemoConversations, purgeRemovedConversationMedia };

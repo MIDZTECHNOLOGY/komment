@@ -1,10 +1,11 @@
 const { randomId } = require('./syncIds');
 const { isVoiceId } = require('./voiceFormats');
 const { isImageId } = require('./imageFormats');
-const { DAY, VOTE_TIME, INTERNET_RADIUS_METERS, CREATE_RADIUS_METERS, PEOPLE, distance, classify, eligible, seed, visibleTopics, join, requestJoin, createDmRequest, resolveDmRequest, resolveJoinRequest, removeMember, extend, startBallot, requestDeletion, startKeepOpenVote, castVote, tick } = require('./model');
+const { mentionTargets, containsAllMention } = require('./mentions');
+const { DAY, VOTE_TIME, INTERNET_RADIUS_METERS, CREATE_RADIUS_METERS, PEOPLE, distance, classify, eligible, seed, visibleTopics, join, requestJoin, createDmRequest, resolveDmRequest, reactToMessage, isEmojiReaction, resolveJoinRequest, removeMember, extend, startBallot, requestDeletion, startKeepOpenVote, castVote, tick } = require('./model');
 
 function initialState(now = Date.now()) {
-  return { revision: 0, topics: seed(now), verified: ['a', 'b'] };
+  return { revision: 0, topics: seed(now), verified: ['a', 'b'], profiles: {}, readPositions: {} };
 }
 
 function advanceState(state, now) {
@@ -23,6 +24,36 @@ function applyAction(state, action, now = Date.now()) {
   if (type === 'verify') {
     if (!person) throw new Error('Sign in first.');
     return state.verified.includes(actor) ? state : { ...state, verified: [...state.verified, actor], revision: state.revision + 1 };
+  }
+  if (type === 'profileUpdate') {
+    if (!person) throw new Error('Sign in to edit your profile.');
+    if (data.visibility !== undefined && !['private', 'public'].includes(data.visibility))
+      throw new Error('Choose a valid profile visibility setting.');
+    if (data.photoId !== undefined && data.photoId !== null && !isImageId(data.photoId))
+      throw new Error('Choose a valid profile picture.');
+    const previous = state.profiles?.[actor] || { visibility: 'private' };
+    const profile = { ...previous,
+      ...(data.visibility !== undefined ? { visibility: data.visibility } : {}),
+      ...(data.photoId !== undefined ? { photoId: data.photoId } : {}),
+    };
+    if (JSON.stringify(profile) === JSON.stringify(previous)) return state;
+    return { ...state, profiles: { ...(state.profiles || {}), [actor]: profile }, revision: state.revision + 1 };
+  }
+  if (type === 'markRead') {
+    const topic = state.topics.find(item => item.id === topicId);
+    if (!topic) throw new Error('Conversation is unavailable.');
+    const canRead = topic.kind === 'dm'
+      ? topic.dmStatus === 'pending' ? topic.recipient === actor : topic.members?.includes(actor)
+      : topic.members?.includes(actor);
+    if (!canRead) throw new Error('Join the conversation before updating its read status.');
+    const messageId = String(data.messageId || '');
+    if (!topic.messages?.some(message => message.id === messageId)) throw new Error('Message is unavailable.');
+    const key = actor + ':' + topicId;
+    const previousId = state.readPositions?.[key]?.messageId;
+    const previousIndex = topic.messages.findIndex(message => message.id === previousId);
+    const messageIndex = topic.messages.findIndex(message => message.id === messageId);
+    if (previousIndex >= messageIndex) return state;
+    return { ...state, readPositions: { ...(state.readPositions || {}), [key]: { messageId } }, revision: state.revision + 1 };
   }
   if (type === 'dmRequest') {
     const recipient = String(data.recipient || '');
@@ -70,7 +101,7 @@ function applyAction(state, action, now = Date.now()) {
   const topic = state.topics.find(t => t.id === topicId);
   if (!topic || (topic.closed && type !== 'deleteMessage')) throw new Error('Conversation is unavailable.');
   if (topic.kind === 'dm' && topic.dmStatus !== 'active') throw new Error('The recipient must accept this DM request before messaging.');
-  if (topic.kind === 'dm' && !['send', 'deleteMessage'].includes(type)) throw new Error('Group conversation controls are unavailable in DMs.');
+  if (topic.kind === 'dm' && !['send', 'deleteMessage', 'react'].includes(type)) throw new Error('Group conversation controls are unavailable in DMs.');
   if (type === 'requestJoin') {
     if (topic.members.includes(actor)) throw new Error('You are already in this conversation.');
     if (topic.removed?.includes(actor)) throw new Error('You cannot rejoin or request access to this conversation again.');
@@ -113,17 +144,30 @@ function applyAction(state, action, now = Date.now()) {
     if (voice && (image || text)) throw new Error('Send a voice note separately.');
     if (!voice && !image && (!text || text.length > 1000)) throw new Error('Enter a message of up to 1000 characters.');
     if (image && text.length > 1000) throw new Error('Image captions must be under 1000 characters.');
+    if (topic.kind !== 'dm' && topic.admin !== actor && containsAllMention(text))
+      throw new Error('Only the conversation admin can mention everyone.');
+    const replyTo = data.replyTo ? String(data.replyTo) : null;
+    if (replyTo && !topic.messages.some(message => message.id === replyTo))
+      throw new Error('The message you are replying to is no longer available.');
+    const mentionIds = mentionTargets(topic, text, replyTo, actor);
     const id = String(data.id || randomId());
     if (!topic.messages.some(m => m.id === id))
       next = { ...topic, updatedAt: now, messages: [...topic.messages, { id, author: actor,
         ...(voice ? { uri: '/voice/' + data.voiceId } : {}),
-        ...(image ? { imageId: data.imageId } : {}), ...(text ? { text } : {}), createdAt: now }] };
+        ...(image ? { imageId: data.imageId } : {}), ...(text ? { text } : {}), ...(replyTo ? { replyTo } : {}),
+        ...(mentionIds.length ? { mentionIds } : {}), createdAt: now }] };
   } else if (type === 'deleteMessage') {
     const id = String(data.id || '');
     const message = topic.messages.find(item => item.id === id);
     if (!message) return state;
     if (message.author !== actor && (topic.kind === 'dm' || topic.admin !== actor)) throw new Error('You can only delete your own messages.');
     next = { ...topic, updatedAt: now, messages: topic.messages.filter(item => item.id !== id) };
+  } else if (type === 'react') {
+    const id = String(data.id || '');
+    const emoji = String(data.emoji || '');
+    if (!topic.messages.some(item => item.id === id)) throw new Error('This message is no longer available.');
+    if (!isEmojiReaction(emoji)) throw new Error('Choose a valid emoji reaction.');
+    next = reactToMessage(topic, id, actor, emoji, now);
   } else if (type === 'remove' || type === 'add') {
     if (topic.admin !== actor || data.id === actor) throw new Error('Only the admin can manage members.');
     const target = PEOPLE.find(p => p.id === data.id);

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Platform } from 'react-native';
 import Constants from 'expo-constants';
-import { File, UploadType } from 'expo-file-system';
+import { uploadAsset } from './assetUpload';
 import formats from './voiceFormats';
 import imageFormats from './imageFormats';
 import queue from './outbox';
@@ -10,10 +11,52 @@ const { MAX_VOICE_BYTES, VOICE_TYPES, voiceExtension } = formats;
 const { MAX_IMAGE_BYTES, IMAGE_TYPES, imageExtension } = imageFormats;
 const { isQueuedText, enqueue, removeQueued, markQueued } = queue;
 const override = process.env.EXPO_PUBLIC_KOMMENT_API_URL?.replace(/\/+$/, '');
+const syncToken = process.env.EXPO_PUBLIC_KOMMENT_SYNC_TOKEN;
 export const syncEnabled = !!override || process.env.EXPO_PUBLIC_KOMMENT_SYNC === '1';
-const host = (Constants.expoConfig?.hostUri || Constants.expoGoConfig?.debuggerHost)?.split(':')[0];
+const host = Platform.OS === 'web' ? globalThis.location?.hostname :
+  (Constants.expoConfig?.hostUri || Constants.expoGoConfig?.debuggerHost)?.split(':')[0];
 const base = override || (host ? 'http://' + host + ':' + (process.env.EXPO_PUBLIC_KOMMENT_API_PORT || '3001') : '');
 const emptyStore = { guestId: 'guest', snapshot: null, snapshotActor: null, outbox: [] };
+
+function sameArray(a = [], b = []) {
+  return a.length === b.length && a.every((item, index) => item === b[index]);
+}
+
+function sameMessage(a, b) {
+  if (!a || !b) return false;
+  const keys = ['id', 'author', 'text', 'uri', 'imageId', 'imageUri', 'replyTo', 'createdAt', 'pending', 'error'];
+  const oldReactions = a.reactions || {};
+  const newReactions = b.reactions || {};
+  const reactionKeys = Object.keys(oldReactions);
+  return keys.every(key => a[key] === b[key]) && sameArray(a.mentionIds || [], b.mentionIds || []) &&
+    reactionKeys.length === Object.keys(newReactions).length && reactionKeys.every(actor => oldReactions[actor] === newReactions[actor]);
+}
+
+function normalizeSnapshot(snapshot) {
+  const profiles = Object.fromEntries(Object.entries(snapshot.profiles || {}).map(([id, profile]) => [id, {
+    ...profile,
+    ...(profile.photoId ? { photoUri: base + '/images/' + profile.photoId } : {}),
+  }]));
+  return { ...snapshot, profiles, topics: snapshot.topics.map(topic => ({ ...topic,
+    messages: topic.messages.map(message => message.uri?.startsWith('/voice/')
+      ? { ...message, uri: base + message.uri }
+      : message.imageId ? { ...message, imageUri: base + '/images/' + message.imageId } : message),
+  })) };
+}
+
+function stabilizeSnapshot(snapshot, previous) {
+  const previousTopics = new Map((previous?.topics || []).map(topic => [topic.id, topic]));
+  return { ...snapshot, topics: snapshot.topics.map(topic => {
+    const old = previousTopics.get(topic.id);
+    if (!old) return topic;
+    const oldMessages = new Map((old.messages || []).map(message => [message.id, message]));
+    const messages = topic.messages.map(message => {
+      const oldMessage = oldMessages.get(message.id);
+      return sameMessage(oldMessage, message) ? oldMessage : message;
+    });
+    return { ...topic, members: sameArray(old.members || [], topic.members || []) ? old.members : topic.members, messages };
+  }) };
+}
 
 async function request(path, action) {
   if (!base) throw new Error('Set the komment API URL in your Expo environment.');
@@ -21,10 +64,12 @@ async function request(path, action) {
   const timeout = setTimeout(() => controller.abort(), 7000);
   try {
     let response;
+    const headers = action ? { 'Content-Type': 'application/json' } : {};
+    if (syncToken) headers.Authorization = 'Bearer ' + syncToken;
     try {
       response = await fetch(base + path, {
         method: action ? 'POST' : 'GET',
-        headers: action ? { 'Content-Type': 'application/json' } : undefined,
+        headers,
         body: action ? JSON.stringify(action) : undefined,
         signal: controller.signal,
       });
@@ -46,6 +91,7 @@ export function useOnlineSync(onSnapshot, personId) {
   const [status, setStatus] = useState(syncEnabled ? 'connecting' : 'local');
   const connection = useRef(status);
   const revision = useRef(-1);
+  const capabilities = useRef({});
   const callback = useRef(onSnapshot);
   const initialActor = personId || initial.guestId;
   const actor = useRef(initialActor);
@@ -64,18 +110,17 @@ export function useOnlineSync(onSnapshot, personId) {
     return true;
   }, []);
   const publish = useCallback(snapshot => {
-    callback.current({ ...snapshot, topics: snapshot.topics.map(topic => ({ ...topic,
-      messages: topic.messages.map(message => message.uri?.startsWith('/voice/')
-        ? { ...message, uri: base + message.uri }
-        : message.imageId ? { ...message, imageUri: base + '/images/' + message.imageId } : message),
-    })) });
+    callback.current(snapshot);
   }, []);
   const accept = useCallback((snapshot, snapshotActor = actor.current) => {
     if (snapshotActor !== actor.current) return;
+    capabilities.current = snapshot.capabilities || {};
     if (snapshot.revision > revision.current) {
       revision.current = snapshot.revision;
-      save({ ...store.current, snapshot, snapshotActor });
-      publish(snapshot);
+      const normalized = normalizeSnapshot(snapshot);
+      const stable = stabilizeSnapshot(normalized, store.current.snapshot);
+      save({ ...store.current, snapshot: stable, snapshotActor });
+      publish(stable);
     }
     setConnection('online');
   }, [publish, save, setConnection]);
@@ -90,6 +135,10 @@ export function useOnlineSync(onSnapshot, personId) {
       for (const item of [...store.current.outbox]) {
         if (!['pending', 'failed'].includes(item.status) || item.action.actor !== actor.current) continue;
         const id = item.action.data.id;
+        if ((item.action.data.replyTo && !capabilities.current.replyTo) || (item.action.data.mentionIds?.length && !capabilities.current.mentions)) {
+          changeQueue(items => markQueued(items, id, 'failed', 'Restart the Komment sync service to send replies and mentions.'));
+          continue;
+        }
         try {
           const snapshot = await request('/actions', item.action);
           accept(snapshot, item.action.actor);
@@ -106,7 +155,7 @@ export function useOnlineSync(onSnapshot, personId) {
     if (!syncEnabled) return;
     if (store.current.snapshot && store.current.snapshotActor === actor.current) {
       revision.current = store.current.snapshot.revision;
-      publish(store.current.snapshot);
+      publish(normalizeSnapshot(store.current.snapshot));
     }
     let stopped = false, timer;
     const poll = async () => {
@@ -146,6 +195,19 @@ export function useOnlineSync(onSnapshot, personId) {
     };
     if (isQueuedText(action) && connection.current !== 'online') return queueText();
     try {
+      if (action.type === 'send' && ((action.data?.replyTo && !capabilities.current.replyTo) ||
+        (action.data?.mentionIds?.length && !capabilities.current.mentions))) {
+        const snapshot = await request('/state?actor=' + encodeURIComponent(action.actor));
+        accept(snapshot, action.actor);
+        if ((action.data?.replyTo && !snapshot.capabilities?.replyTo) || (action.data?.mentionIds?.length && !snapshot.capabilities?.mentions))
+          return { ok: false, error: 'Restart the Komment sync service with Ctrl+C and npm.cmd run dev:sync to send replies and mentions.' };
+      }
+      if (action.type === 'react' && !capabilities.current.reactions) {
+        const snapshot = await request('/state?actor=' + encodeURIComponent(action.actor));
+        accept(snapshot, action.actor);
+        if (!snapshot.capabilities?.reactions)
+          return { ok: false, error: 'Restart the Komment sync service with Ctrl+C and npm.cmd run dev:sync to enable reactions.' };
+      }
       const snapshot = await request('/actions', action);
       accept(snapshot, action.actor);
       return { ok: true };
@@ -160,13 +222,15 @@ export function useOnlineSync(onSnapshot, personId) {
   const uploadVoice = useCallback(async uri => {
     try {
       if (!base) throw new Error('Set the demo service URL first.');
-      const extension = voiceExtension(uri);
+      // Expo Audio records browser voice notes as WebM blobs, whose object URLs
+      // have no filename extension for voiceExtension() to inspect.
+      const extension = voiceExtension(uri) || (Platform.OS === 'web' ? 'webm' : null);
       if (!extension) throw new Error('This recording format is unavailable.');
-      const file = new File(uri);
-      if (!file.size || file.size > MAX_VOICE_BYTES) throw new Error('Voice notes must be under 5 MB.');
-      const result = await file.upload(base + '/voice?extension=' + extension, {
-        httpMethod: 'POST', uploadType: UploadType.BINARY_CONTENT, mimeType: VOICE_TYPES[extension],
+      const result = await uploadAsset(uri, base + '/voice?extension=' + extension, {
+        maxBytes: MAX_VOICE_BYTES, mimeType: VOICE_TYPES[extension],
+        headers: syncToken ? { Authorization: 'Bearer ' + syncToken } : {},
       });
+      if (result.size > MAX_VOICE_BYTES) throw new Error('Voice notes must be under 5 MB.');
       const body = JSON.parse(result.body);
       if (result.status < 200 || result.status >= 300) throw new Error(body.error || 'Voice upload failed.');
       return { ok: true, voiceId: body.voiceId };
@@ -177,11 +241,11 @@ export function useOnlineSync(onSnapshot, personId) {
       if (!base) throw new Error('Set the demo service URL first.');
       const extension = imageExtension(uri, mimeType);
       if (!extension) throw new Error('Choose a supported image (JPG, PNG, WebP or GIF).');
-      const file = new File(uri);
-      if (!file.size || file.size > MAX_IMAGE_BYTES) throw new Error('Images must be under 8 MB.');
-      const result = await file.upload(base + '/images?extension=' + extension, {
-        httpMethod: 'POST', uploadType: UploadType.BINARY_CONTENT, mimeType: IMAGE_TYPES[extension],
+      const result = await uploadAsset(uri, base + '/images?extension=' + extension, {
+        maxBytes: MAX_IMAGE_BYTES, mimeType: IMAGE_TYPES[extension],
+        headers: syncToken ? { Authorization: 'Bearer ' + syncToken } : {},
       });
+      if (result.size > MAX_IMAGE_BYTES) throw new Error('Images must be under 8 MB.');
       if (result.status === 404) throw new Error('Restart the Komment demo sync service to enable image uploads, then try again.');
       let body;
       try { body = JSON.parse(result.body); } catch { body = {}; }

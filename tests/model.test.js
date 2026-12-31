@@ -12,8 +12,8 @@ test('classification responds to topic and tags', () => {
 test('guest discovery includes public PG topics across the map', () => {
   const now = 1000000000;
   const topics = m.seed(now);
-  assert.deepEqual(m.visibleTopics(topics, null, m.CAMPUS, now).map(t => t.id), ['library', 'campus', 'sports', 'tech']);
-  assert.equal(m.visibleTopics(topics, m.PEOPLE[0], m.CAMPUS, now).length, 4);
+  assert.deepEqual(m.visibleTopics(topics, null, m.CAMPUS, now).map(t => t.id), ['library', 'hot-gist', 'campus', 'sports', 'tech']);
+  assert.equal(m.visibleTopics(topics, m.PEOPLE[0], m.CAMPUS, now).length, 5);
   assert.equal(m.eligible(null, { rating: 'Adult', audience: 'Everyone' }), false);
   assert.equal(m.eligible(m.PEOPLE[1], { rating: 'PG', audience: 'Women' }), false);
 });

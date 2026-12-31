@@ -4,7 +4,7 @@ const { randomUUID } = require('node:crypto');
 const { MAX_VOICE_BYTES, VOICE_TYPES, isVoiceId } = require('../src/voiceFormats');
 
 function json(res, status, body) {
-  res.writeHead(status, { 'Content-Type': 'application/json' });
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
   res.end(JSON.stringify(body));
 }
 
@@ -13,11 +13,12 @@ function handleVoice(req, res, directory) {
   if (upload && req.method === 'POST') {
     const extension = upload[1];
     if (!Object.hasOwn(VOICE_TYPES, extension)) { json(res, 400, { error: 'Unsupported voice format.' }); return true; }
+    if (Number(req.headers['content-length']) > MAX_VOICE_BYTES) { json(res, 413, { error: 'Voice notes must be under 5 MB.' }); req.destroy(); return true; }
     const chunks = [];
     let length = 0;
     req.on('data', chunk => {
       length += chunk.length;
-      if (length > MAX_VOICE_BYTES) req.destroy();
+      if (length > MAX_VOICE_BYTES) { json(res, 413, { error: 'Voice notes must be under 5 MB.' }); req.destroy(); }
       else chunks.push(chunk);
     });
     req.on('end', () => {
