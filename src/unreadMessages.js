@@ -11,4 +11,14 @@ function hasUnreadMessages(topic, actor, readPosition) {
   return countUnreadMessages(topic, actor, readPosition) > 0;
 }
 
-module.exports = { countUnreadMessages, hasUnreadMessages };
+function countUnreadMessagesAcrossTopics(topics, actor, readPositions = {}) {
+  return topics.reduce((count, topic) => count + countUnreadMessages(
+    topic, actor, readPositions[`${actor}:${topic.id}`]), 0);
+}
+
+function countUnreadConversations(topics, actor, readPositions = {}) {
+  return topics.reduce((count, topic) => count + (hasUnreadMessages(
+    topic, actor, readPositions[`${actor}:${topic.id}`]) ? 1 : 0), 0);
+}
+
+module.exports = { countUnreadMessages, hasUnreadMessages, countUnreadMessagesAcrossTopics, countUnreadConversations };

@@ -17,7 +17,8 @@ import mentionTools from './src/mentions';
 import { loadChatReadPositions, saveChatReadPositions } from './src/chatReadStore';
 import { loadAccountId, saveAccountId } from './src/accountStore';
 import { loadProfiles, saveProfiles } from './src/profileStore';
-import { HomeNavigation, ConversationListScreen, DmInboxScreen, DmRequestComposeScreen, DmPendingScreen, countUnreadMessages } from './src/PrimaryScreens';
+import { HomeNavigation, ConversationListScreen, DmInboxScreen, DmRequestComposeScreen, DmPendingScreen } from './src/PrimaryScreens';
+import { countUnreadMessagesAcrossTopics, countUnreadConversations } from './src/unreadMessages';
 import { BackNavigation } from './src/layout';
 
 const WEB_SETTING_ITEMS = [
@@ -152,12 +153,11 @@ export default function App() {
     .map(item => item.requester === actor ? item.recipient : item.requester);
   const visible = useMemo(() => visibleTopics(topics, current, position, now), [topics, current, position, now]);
   const topic = topics.find(t => t.id === topicId);
-  const unreadDms = topics.filter(item => item.kind === 'dm' && (
+  const unreadDms = countUnreadMessagesAcrossTopics(topics.filter(item => item.kind === 'dm' && (
     (item.dmStatus === 'active' && item.members.includes(actor)) ||
-    (item.dmStatus === 'pending' && (item.requester === actor || item.recipient === actor))))
-    .reduce((count, item) => count + countUnreadMessages(item, actor, chatReadPositions[`${actor}:${item.id}`]), 0);
-  const unreadConversations = visible.filter(item => item.kind !== 'dm' && item.members.includes(actor))
-    .reduce((count, item) => count + countUnreadMessages(item, actor, chatReadPositions[`${actor}:${item.id}`]), 0);
+    (item.dmStatus === 'pending' && (item.requester === actor || item.recipient === actor)))), actor, chatReadPositions);
+  const unreadConversations = countUnreadConversations(
+    visible.filter(item => item.kind !== 'dm' && item.members.includes(actor)), actor, chatReadPositions);
   const rememberChatReadPosition = (id, position) => {
     const key = `${actor}:${id}`;
     if (!position?.messageId || chatReadPositions[key]?.messageId === position.messageId) return;
