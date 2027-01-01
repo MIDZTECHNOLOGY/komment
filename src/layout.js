@@ -20,8 +20,9 @@ export function Page({ c, title, back, brand = false, children, subtitle, action
   </KeyboardAvoidingView>;
 }
 
-export function Content({ children, paddingBottom = 32, paddingHorizontal = 24 }) {
-  return <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal, paddingBottom, gap: 12 }}>
+export function Content({ children, paddingBottom = 32, paddingHorizontal = 24, maxWidth = 760 }) {
+  return <ScrollView style={{ flex: 1, minWidth: 0 }} keyboardShouldPersistTaps="handled"
+    contentContainerStyle={{ width: '100%', maxWidth, alignSelf: 'center', paddingHorizontal, paddingBottom, gap: 12 }}>
     {children}
   </ScrollView>;
 }
