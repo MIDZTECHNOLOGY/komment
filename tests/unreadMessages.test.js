@@ -20,7 +20,7 @@ test('unread count is zero at the latest read message and excludes own messages'
   assert.equal(hasUnreadMessages(topic, 'me', { messageId: 'm4' }), false);
 });
 
-test('DM badge counts unread messages while the conversations badge counts unread topics', () => {
+test('navigation badges count unread threads while individual chat rows count unread messages', () => {
   const topics = [
     { id: 'first', messages: [{ id: 'f1', author: 'other' }, { id: 'f2', author: 'other' }] },
     { id: 'second', messages: [{ id: 's1', author: 'other' }] },

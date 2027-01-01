@@ -18,7 +18,7 @@ import { loadChatReadPositions, saveChatReadPositions } from './src/chatReadStor
 import { loadAccountId, saveAccountId } from './src/accountStore';
 import { loadProfiles, saveProfiles } from './src/profileStore';
 import { HomeNavigation, ConversationListScreen, DmInboxScreen, DmRequestComposeScreen, DmPendingScreen } from './src/PrimaryScreens';
-import { countUnreadMessagesAcrossTopics, countUnreadConversations } from './src/unreadMessages';
+import { countUnreadConversations } from './src/unreadMessages';
 import { BackNavigation } from './src/layout';
 
 const WEB_SETTING_ITEMS = [
@@ -153,7 +153,7 @@ export default function App() {
     .map(item => item.requester === actor ? item.recipient : item.requester);
   const visible = useMemo(() => visibleTopics(topics, current, position, now), [topics, current, position, now]);
   const topic = topics.find(t => t.id === topicId);
-  const unreadDms = countUnreadMessagesAcrossTopics(topics.filter(item => item.kind === 'dm' && (
+  const unreadDms = countUnreadConversations(topics.filter(item => item.kind === 'dm' && (
     (item.dmStatus === 'active' && item.members.includes(actor)) ||
     (item.dmStatus === 'pending' && (item.requester === actor || item.recipient === actor)))), actor, chatReadPositions);
   const unreadConversations = countUnreadConversations(
