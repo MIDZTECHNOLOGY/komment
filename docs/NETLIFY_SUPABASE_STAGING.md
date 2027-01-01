@@ -11,7 +11,7 @@ This staging service uses the existing `komment-pilot` Supabase project and fict
 
 ## Supabase schema
 
-Run [`supabase/migrations/20270101000000_staging_demo.sql`](../supabase/migrations/20270101000000_staging_demo.sql) in the SQL Editor for the `komment-pilot` project. It creates the global demo snapshot table and private media bucket. It does not insert any real user data.
+Run [`supabase/migrations/20270101000000_staging_demo.sql`](../supabase/migrations/20270101000000_staging_demo.sql) in the SQL Editor for the `komment-pilot` project. It creates the global demo snapshot table and private media bucket, and grants the server-only `service_role` the select/insert/update privileges the API needs. It keeps `anon` and `authenticated` revoked and does not insert any real user data. Re-run the migration if the table already exists so the `service_role` grant is applied.
 
 ## Netlify environment
 

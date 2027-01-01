@@ -9,6 +9,7 @@ create table if not exists public.komment_demo_state (
 
 alter table public.komment_demo_state enable row level security;
 revoke all on table public.komment_demo_state from anon, authenticated;
+grant select, insert, update on table public.komment_demo_state to service_role;
 
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values (
