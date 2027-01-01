@@ -17,7 +17,7 @@ import mentionTools from './src/mentions';
 import { loadChatReadPositions, saveChatReadPositions } from './src/chatReadStore';
 import { loadAccountId, saveAccountId } from './src/accountStore';
 import { loadProfiles, saveProfiles } from './src/profileStore';
-import { HomeNavigation, ConversationListScreen, DmInboxScreen, DmRequestComposeScreen, DmPendingScreen, hasUnreadMessages } from './src/PrimaryScreens';
+import { HomeNavigation, ConversationListScreen, DmInboxScreen, DmRequestComposeScreen, DmPendingScreen, countUnreadMessages } from './src/PrimaryScreens';
 import { BackNavigation } from './src/layout';
 
 const WEB_SETTING_ITEMS = [
@@ -155,9 +155,9 @@ export default function App() {
   const unreadDms = topics.filter(item => item.kind === 'dm' && (
     (item.dmStatus === 'active' && item.members.includes(actor)) ||
     (item.dmStatus === 'pending' && (item.requester === actor || item.recipient === actor))))
-    .some(item => hasUnreadMessages(item, actor, chatReadPositions[`${actor}:${item.id}`]));
+    .reduce((count, item) => count + countUnreadMessages(item, actor, chatReadPositions[`${actor}:${item.id}`]), 0);
   const unreadConversations = visible.filter(item => item.kind !== 'dm' && item.members.includes(actor))
-    .some(item => hasUnreadMessages(item, actor, chatReadPositions[`${actor}:${item.id}`]));
+    .reduce((count, item) => count + countUnreadMessages(item, actor, chatReadPositions[`${actor}:${item.id}`]), 0);
   const rememberChatReadPosition = (id, position) => {
     const key = `${actor}:${id}`;
     if (!position?.messageId || chatReadPositions[key]?.messageId === position.messageId) return;

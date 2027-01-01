@@ -4,23 +4,22 @@ import { Action, Card, Icon, T } from './ui';
 import { Content, Note, Page } from './layout';
 import { PEOPLE } from './model';
 import mentionTools from './mentions';
+import unreadTools from './unreadMessages';
+
+const { countUnreadMessages, hasUnreadMessages } = unreadTools;
 
 const labelFor = id => {
   const number = PEOPLE.findIndex(person => person.id === id);
   return number < 0 ? 'Anonymous participant' : `User ${number + 1}`;
 };
 
-export function hasUnreadMessages(topic, actor, readPosition) {
-  const messages = topic?.messages || [];
-  if (!messages.length) return false;
-  const lastReadIndex = messages.findIndex(message => message.id === readPosition?.messageId);
-  return messages.slice(lastReadIndex + 1).some(message => message.author !== actor);
-}
+export { countUnreadMessages, hasUnreadMessages };
 
-function UnreadOne({ c }) {
-  return <View accessibilityLabel="1 unread message" style={{ width: 20, height: 20, borderRadius: 10,
-    alignItems: 'center', justifyContent: 'center', backgroundColor: c.primary }}>
-    <T c={c} size={10} weight="bold" color="#fff">1</T>
+function UnreadBadge({ c, count }) {
+  const label = `${count} unread message${count === 1 ? '' : 's'}`;
+  return <View accessibilityLabel={label} style={{ minWidth: 20, height: 20, paddingHorizontal: count > 9 ? 4 : 0,
+    borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: c.primary }}>
+    <T c={c} size={10} weight="bold" color="#fff">{count > 99 ? '99+' : count}</T>
   </View>;
 }
 
@@ -35,12 +34,12 @@ export function HomeNavigation({ c, active, onSelect, layout = 'bottom', dmUnrea
     alignItems: 'center', gap: 12, backgroundColor: c.bg, borderRightWidth: 1, borderRightColor: c.line }}>
     {items.map(([id, icon, label]) => {
       const selected = active === id;
-      const unread = id === 'dms' ? dmUnread : id === 'conversations' ? conversationUnread : false;
+      const unreadCount = id === 'dms' ? dmUnread : id === 'conversations' ? conversationUnread : 0;
       return <Pressable key={id} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected }}
         onPress={() => onSelect(id)} style={{ width: 50, height: 50, borderRadius: 17,
           backgroundColor: selected ? c.soft : 'transparent', alignItems: 'center', justifyContent: 'center' }}>
         <Icon name={selected ? icon.replace('-outline', '') : icon} size={22} color={selected ? c.primary : c.muted} />
-        {unread && <View style={{ position: 'absolute', top: 3, right: 3 }}><UnreadOne c={c} /></View>}
+        {unreadCount > 0 && <View style={{ position: 'absolute', top: 3, right: 3 }}><UnreadBadge c={c} count={unreadCount} /></View>}
       </Pressable>;
     })}
   </View>;
@@ -49,12 +48,12 @@ export function HomeNavigation({ c, active, onSelect, layout = 'bottom', dmUnrea
     borderWidth: 1, borderColor: c.line, elevation: 12 }}>
     {items.map(([id, icon, label]) => {
       const selected = active === id;
-      const unread = id === 'dms' ? dmUnread : id === 'conversations' ? conversationUnread : false;
+      const unreadCount = id === 'dms' ? dmUnread : id === 'conversations' ? conversationUnread : 0;
       return <Pressable key={id} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected }}
         onPress={() => onSelect(id)} style={{ flex: selected ? 1.65 : 1, minWidth: 0, height: 48, borderRadius: 25,
           backgroundColor: selected ? c.soft : 'transparent', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5 }}>
         <Icon name={selected ? icon.replace('-outline', '') : icon} size={selected ? 20 : 21} color={selected ? c.primary : c.muted} />
-        {unread && <View style={{ position: 'absolute', top: 1, right: 9 }}><UnreadOne c={c} /></View>}
+        {unreadCount > 0 && <View style={{ position: 'absolute', top: 1, right: 9 }}><UnreadBadge c={c} count={unreadCount} /></View>}
         {selected && <T c={c} size={11} weight="medium" numberOfLines={1}>{label}</T>}
       </Pressable>;
     })}
@@ -111,7 +110,8 @@ export function ConversationListScreen({ c, topics, actor, readPositions = {}, o
         <Card c={c} style={compact ? { padding: 12, backgroundColor: selectedId === topic.id ? c.soft : c.surface } : undefined}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
             <T c={c} size={16} weight="medium" style={{ flex: 1 }}>{topic.title}</T>
-            {topic.members?.includes(actor) && hasUnreadMessages(topic, actor, readPositions[`${actor}:${topic.id}`]) && <UnreadOne c={c} />}
+            {topic.members?.includes(actor) && countUnreadMessages(topic, actor, readPositions[`${actor}:${topic.id}`]) > 0 &&
+              <UnreadBadge c={c} count={countUnreadMessages(topic, actor, readPositions[`${actor}:${topic.id}`])} />}
             {mentionTools.hasUnreadMention(topic, actor, readPositions[`${actor}:${topic.id}`]) && <T c={c} size={12} color={c.primary} weight="bold" accessibilityLabel="You were mentioned">@ Mentioned</T>}
           </View>
           <Note c={c}>{topic.category} · {topic.rating} · {topic.members.length} members</Note>
@@ -130,8 +130,8 @@ export function DmInboxScreen({ c, actor, dms, readPositions = {}, folder = 'inb
   const outgoing = dms.filter(dm => dm.dmStatus === 'pending' && dm.requester === actor);
   const active = dms.filter(dm => dm.dmStatus === 'active' && dm.members.includes(actor));
   const inboxItems = [...active, ...outgoing].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-  const requestUnread = incoming.some(dm => hasUnreadMessages(dm, actor, readPositions[`${actor}:${dm.id}`]));
-  const inboxUnread = inboxItems.some(dm => hasUnreadMessages(dm, actor, readPositions[`${actor}:${dm.id}`]));
+  const requestUnread = incoming.reduce((count, dm) => count + countUnreadMessages(dm, actor, readPositions[`${actor}:${dm.id}`]), 0);
+  const inboxUnread = inboxItems.reduce((count, dm) => count + countUnreadMessages(dm, actor, readPositions[`${actor}:${dm.id}`]), 0);
   useEffect(() => {
     if (folder === 'requests' && incoming.length) onMarkRequestsRead?.(incoming);
   }, [folder, incoming.map(dm => `${dm.id}:${dm.messages?.at(-1)?.id || ''}`).join('|')]);
@@ -141,18 +141,18 @@ export function DmInboxScreen({ c, actor, dms, readPositions = {}, folder = 'inb
     {[
       ['inbox', 'Inbox', inboxUnread],
       ['requests', 'Message requests', requestUnread],
-    ].map(([id, label, unread]) => <Pressable key={id} accessibilityRole="tab" accessibilityState={{ selected: folder === id }}
+    ].map(([id, label, unreadCount]) => <Pressable key={id} accessibilityRole="tab" accessibilityState={{ selected: folder === id }}
       onPress={() => selectFolder(id)} style={{ minHeight: 38, paddingHorizontal: 13, borderRadius: 21,
         flexDirection: 'row', alignItems: 'center', gap: 7, backgroundColor: folder === id ? c.soft : c.surface,
         borderWidth: 1, borderColor: folder === id ? c.primary : c.line }}>
       <T c={c} size={12} weight={folder === id ? 'bold' : 'medium'} color={folder === id ? c.primary : c.muted}>{label}</T>
-      {unread && <UnreadOne c={c} />}
+      {unreadCount > 0 && <UnreadBadge c={c} count={unreadCount} />}
     </Pressable>)}
   </View>;
   const chatRow = (dm, pending = false) => {
     const name = labelFor(dm.requester === actor ? dm.recipient : dm.requester);
     const last = dm.messages?.at(-1);
-    const unread = hasUnreadMessages(dm, actor, readPositions[`${actor}:${dm.id}`]);
+    const unreadCount = countUnreadMessages(dm, actor, readPositions[`${actor}:${dm.id}`]);
     return <Pressable key={dm.id} accessibilityRole="button" accessibilityState={{ selected: selected(dm.id) }} onPress={() => onOpen(dm.id)}>
       <Card c={c} style={{ minHeight: 72, paddingVertical: 11, flexDirection: 'row', alignItems: 'center', gap: 11,
         backgroundColor: selected(dm.id) ? c.soft : c.surface, borderRadius: 15 }}>
@@ -161,7 +161,7 @@ export function DmInboxScreen({ c, actor, dms, readPositions = {}, folder = 'inb
         </View>
         <View style={{ flex: 1, minWidth: 0, gap: 2 }}><T c={c} weight="medium" numberOfLines={1}>{name}</T>
           <Note c={c} numberOfLines={1}>{pending ? 'Message request sent · Waiting for a reply' : last ? (last.uri ? 'Voice note' : last.text || 'Image') : 'Start a private conversation'}</Note></View>
-        {unread && <UnreadOne c={c} />}
+        {unreadCount > 0 && <UnreadBadge c={c} count={unreadCount} />}
         <Icon name="chevron-forward" color={c.muted} size={16} />
       </Card>
     </Pressable>;
@@ -171,7 +171,8 @@ export function DmInboxScreen({ c, actor, dms, readPositions = {}, folder = 'inb
       <T c={c} size={14} weight="bold">Received</T>
       {incoming.map(dm => <Card key={dm.id} c={c} style={{ borderRadius: 15, padding: 13 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><T c={c} weight="medium" style={{ flex: 1 }}>{labelFor(dm.requester)}</T>
-          {hasUnreadMessages(dm, actor, readPositions[`${actor}:${dm.id}`]) && <UnreadOne c={c} />}</View>
+          {countUnreadMessages(dm, actor, readPositions[`${actor}:${dm.id}`]) > 0 &&
+            <UnreadBadge c={c} count={countUnreadMessages(dm, actor, readPositions[`${actor}:${dm.id}`])} />}</View>
         <Note c={c} numberOfLines={2}>{dm.messages?.[0]?.text || 'Sent you a message request.'}</Note>
         <View style={{ flexDirection: 'row', gap: 8, marginTop: 2 }}>
           <View style={{ flex: 1 }}><Action c={c} label="Accept" onPress={() => onResolve(dm.id, true)} /></View>
