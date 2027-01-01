@@ -29,4 +29,6 @@ test('DM badge counts unread messages while the conversations badge counts unrea
   ];
   assert.equal(countUnreadMessagesAcrossTopics(topics, 'me'), 4);
   assert.equal(countUnreadConversations(topics, 'me'), 3);
+  assert.equal(countUnreadMessagesAcrossTopics([topics[0]], 'me'), 2);
+  assert.equal(countUnreadConversations([topics[0]], 'me'), 1);
 });

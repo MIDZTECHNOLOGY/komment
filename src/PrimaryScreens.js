@@ -6,7 +6,7 @@ import { PEOPLE } from './model';
 import mentionTools from './mentions';
 import unreadTools from './unreadMessages';
 
-const { countUnreadMessages, hasUnreadMessages } = unreadTools;
+const { countUnreadMessages, hasUnreadMessages, countUnreadConversations } = unreadTools;
 
 const labelFor = id => {
   const number = PEOPLE.findIndex(person => person.id === id);
@@ -131,8 +131,8 @@ export function DmInboxScreen({ c, actor, dms, readPositions = {}, folder = 'inb
   const outgoing = dms.filter(dm => dm.dmStatus === 'pending' && dm.requester === actor);
   const active = dms.filter(dm => dm.dmStatus === 'active' && dm.members.includes(actor));
   const inboxItems = [...active, ...outgoing].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-  const requestUnread = incoming.reduce((count, dm) => count + countUnreadMessages(dm, actor, readPositions[`${actor}:${dm.id}`]), 0);
-  const inboxUnread = inboxItems.reduce((count, dm) => count + countUnreadMessages(dm, actor, readPositions[`${actor}:${dm.id}`]), 0);
+  const requestUnread = countUnreadConversations(incoming, actor, readPositions);
+  const inboxUnread = countUnreadConversations(inboxItems, actor, readPositions);
   useEffect(() => {
     if (folder === 'requests' && incoming.length) onMarkRequestsRead?.(incoming);
   }, [folder, incoming.map(dm => `${dm.id}:${dm.messages?.at(-1)?.id || ''}`).join('|')]);
