@@ -195,4 +195,4 @@ if (require.main === module) {
   createSyncServer().listen(port, '0.0.0.0', () => console.log('komment demo sync listening on port ' + port));
 }
 module.exports = { createSyncServer, migrateLegacyBoundaryTopic, ensureHotGistConversation,
-  ensureActiveMapDemoConversations, purgeRemovedConversationMedia };
+  ensureActiveMapDemoConversations, purgeRemovedConversationMedia, stateForActor };

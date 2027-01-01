@@ -84,6 +84,19 @@ async function request(path, action) {
   } finally { clearTimeout(timeout); }
 }
 
+async function createStagingUpload(kind, extension) {
+  const response = await fetch(base + '/media-upload', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...(syncToken ? { Authorization: 'Bearer ' + syncToken } : {}) },
+    body: JSON.stringify({ kind, extension }),
+  });
+  let body;
+  try { body = await response.json(); } catch { body = {}; }
+  if (!response.ok) throw new Error(body.error || 'Could not prepare the media upload.');
+  if (!body.uploadUrl) throw new Error('The staging service did not return an upload URL.');
+  return body;
+}
+
 export function useOnlineSync(onSnapshot, personId) {
   const [initial] = useState(() => syncEnabled ? loadSyncStore() : emptyStore);
   const store = useRef(initial);
@@ -226,12 +239,14 @@ export function useOnlineSync(onSnapshot, personId) {
       // have no filename extension for voiceExtension() to inspect.
       const extension = voiceExtension(uri) || (Platform.OS === 'web' ? 'webm' : null);
       if (!extension) throw new Error('This recording format is unavailable.');
-      const result = await uploadAsset(uri, base + '/voice?extension=' + extension, {
-        maxBytes: MAX_VOICE_BYTES, mimeType: VOICE_TYPES[extension],
-        headers: syncToken ? { Authorization: 'Bearer ' + syncToken } : {},
+      const staging = !!override;
+      const ticket = staging ? await createStagingUpload('voice', extension) : null;
+      const result = await uploadAsset(uri, ticket?.uploadUrl || base + '/voice?extension=' + extension, {
+        maxBytes: MAX_VOICE_BYTES, mimeType: ticket?.mimeType || VOICE_TYPES[extension], method: staging ? 'PUT' : 'POST',
+        headers: staging ? {} : syncToken ? { Authorization: 'Bearer ' + syncToken } : {},
       });
       if (result.size > MAX_VOICE_BYTES) throw new Error('Voice notes must be under 5 MB.');
-      const body = JSON.parse(result.body);
+      const body = ticket || JSON.parse(result.body);
       if (result.status < 200 || result.status >= 300) throw new Error(body.error || 'Voice upload failed.');
       return { ok: true, voiceId: body.voiceId };
     } catch (error) { return { ok: false, error: error.message || 'Voice upload failed.' }; }
@@ -241,14 +256,16 @@ export function useOnlineSync(onSnapshot, personId) {
       if (!base) throw new Error('Set the demo service URL first.');
       const extension = imageExtension(uri, mimeType);
       if (!extension) throw new Error('Choose a supported image (JPG, PNG, WebP or GIF).');
-      const result = await uploadAsset(uri, base + '/images?extension=' + extension, {
-        maxBytes: MAX_IMAGE_BYTES, mimeType: IMAGE_TYPES[extension],
-        headers: syncToken ? { Authorization: 'Bearer ' + syncToken } : {},
+      const staging = !!override;
+      const ticket = staging ? await createStagingUpload('image', extension) : null;
+      const result = await uploadAsset(uri, ticket?.uploadUrl || base + '/images?extension=' + extension, {
+        maxBytes: MAX_IMAGE_BYTES, mimeType: ticket?.mimeType || IMAGE_TYPES[extension], method: staging ? 'PUT' : 'POST',
+        headers: staging ? {} : syncToken ? { Authorization: 'Bearer ' + syncToken } : {},
       });
       if (result.size > MAX_IMAGE_BYTES) throw new Error('Images must be under 8 MB.');
       if (result.status === 404) throw new Error('Restart the Komment demo sync service to enable image uploads, then try again.');
-      let body;
-      try { body = JSON.parse(result.body); } catch { body = {}; }
+      let body = ticket;
+      if (!body) try { body = JSON.parse(result.body); } catch { body = {}; }
       if (result.status < 200 || result.status >= 300) throw new Error(body.error || 'Image upload failed.');
       return { ok: true, imageId: body.imageId, mimeType: body.mimeType };
     } catch (error) { return { ok: false, error: error.message || 'Image upload failed.' }; }
