@@ -388,7 +388,13 @@ export default function App() {
     : reactToMessage(t, id, actor, emoji, Date.now() + offset), { type: 'react', data: { id, emoji } });
   const beginDm = recipient => {
     if (!recipient || recipient === actor) return;
-    if (!personId) { signIn(screen); return; }
+    if (!personId) {
+      showAppAlert('Sign in to message', 'You’re signed in as a guest. Sign in or create an account to send a message request.', [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Sign in', onPress: () => signIn(screen) },
+      ]);
+      return;
+    }
     const existing = topics.find(item => item.kind === 'dm' &&
       ((item.requester === actor && item.recipient === recipient) || (item.requester === recipient && item.recipient === actor)) &&
       ['active', 'pending'].includes(item.dmStatus));
