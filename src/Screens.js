@@ -415,7 +415,9 @@ export function Chat({ c, topic, personId, now, back, onSend, onMembers, onVote,
   const [profileUserId, setProfileUserId] = useState(null);
   const viewedProfile = profileUserId ? profiles[profileUserId] : null;
   const viewedPerson = profileUserId ? profilePeople.find(person => person.id === profileUserId) : null;
-  const profileRevealed = Boolean(profileUserId && (viewedProfile?.visibility === 'public' || acceptedDmPeerIds.includes(profileUserId)));
+  const guestProfile = profileUserId === 'guest' || String(profileUserId || '').startsWith('guest-');
+  const profileRevealed = Boolean(profileUserId && !guestProfile &&
+    (viewedProfile?.visibility === 'public' || acceptedDmPeerIds.includes(profileUserId)));
   const profileNumber = Math.max(1, topic.members.indexOf(profileUserId) + 1);
   const [dismissed, setDismissed] = useState(null);
   const [joinRequestId, setJoinRequestId] = useState(null);
@@ -890,7 +892,8 @@ export function Chat({ c, topic, personId, now, back, onSend, onMembers, onVote,
       </View>
       <T c={c} size={21} weight="bold">{profileRevealed ? (viewedPerson?.label || `User ${profileNumber}`)
         : topic.members.includes(profileUserId) ? `User ${profileNumber}` : 'Former member'}</T>
-      <Badge c={c} label={profileRevealed ? 'Profile shared' : 'Conversation participant'} tone={profileRevealed ? 'aqua' : 'violet'} />
+      <Badge c={c} label={profileRevealed ? 'Profile shared' : guestProfile ? 'Guest account' : 'Conversation participant'}
+        tone={profileRevealed ? 'aqua' : 'violet'} />
       {profileRevealed ? <Card c={c} tint>
         <T c={c} weight="medium">Profile details</T>
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 12 }}>
@@ -901,6 +904,12 @@ export function Chat({ c, topic, personId, now, back, onSend, onMembers, onVote,
             {viewedPerson?.verified ? 'Verified' : 'Not verified'}</T>
         </View>
         <Note c={c}>Sign-in contact and private account details are never shared here.</Note>
+      </Card> : guestProfile ? <Card c={c} tint>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9 }}>
+          <Icon name="person-outline" color={c.primary} size={19} />
+          <View style={{ flex: 1, gap: 2 }}><T c={c} weight="medium">Signed in as a guest</T>
+            <Note c={c}>Guest accounts do not have a profile picture or profile details.</Note></View>
+        </View>
       </Card> : <Card c={c} tint>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9 }}>
           <Icon name="lock-closed" color={c.muted} size={18} />
@@ -913,14 +922,19 @@ export function Chat({ c, topic, personId, now, back, onSend, onMembers, onVote,
         <T c={c} weight="medium">{topic.title}</T>
       </Card>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 18 }}>
-      {onRequestDm && profileUserId !== personId && <Pressable accessibilityRole="button" accessibilityLabel="Message participant" onPress={() => {
-        const recipient = profileUserId;
+      {onRequestDm && profileUserId !== personId && <Pressable accessibilityRole="button"
+        accessibilityLabel={guestProfile ? 'Message guest participant' : 'Message participant'} onPress={() => {
         setProfileUserId(null);
+        if (guestProfile) {
+          showAppAlert('Guest account', 'This user is signed in as a guest. Private messaging is unavailable for guest accounts.');
+          return;
+        }
+        const recipient = profileUserId;
         onRequestDm(recipient);
       }} style={{ alignSelf: 'flex-start', alignItems: 'center', gap: 4 }}>
         <View style={{ width: 48, height: 48, borderRadius: 24, backgroundColor: c.soft, alignItems: 'center', justifyContent: 'center' }}>
           <Icon name="chatbubble-ellipses-outline" color={c.primary} size={23} />
-        </View><T c={c} size={12}>{acceptedDmPeerIds.includes(profileUserId) ? 'Message' : 'Message request'}</T>
+        </View><T c={c} size={12}>{guestProfile ? 'Guest account' : acceptedDmPeerIds.includes(profileUserId) ? 'Message' : 'Message request'}</T>
       </Pressable>}
       {topic.admin === personId && profileUserId !== personId && topic.members.includes(profileUserId) && onRemoveMember &&
         <Pressable accessibilityRole="button" accessibilityLabel="Remove participant" onPress={() => {

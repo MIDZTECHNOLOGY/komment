@@ -388,6 +388,7 @@ export default function App() {
     : reactToMessage(t, id, actor, emoji, Date.now() + offset), { type: 'react', data: { id, emoji } });
   const beginDm = recipient => {
     if (!recipient || recipient === actor) return;
+    if (!personId) { signIn(screen); return; }
     const existing = topics.find(item => item.kind === 'dm' &&
       ((item.requester === actor && item.recipient === recipient) || (item.requester === recipient && item.recipient === actor)) &&
       ['active', 'pending'].includes(item.dmStatus));
