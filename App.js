@@ -210,6 +210,12 @@ export default function App() {
     return () => clearInterval(timer);
   }, [offset, screen]);
   useEffect(() => {
+    if (screen !== 'dm-pending' || topic?.kind !== 'dm' || topic.dmStatus !== 'active' || topic.requester !== actor) return;
+    setDmFolder('inbox');
+    setDmSelectedId(topic.id);
+    setScreen('chat');
+  }, [screen, topic?.id, topic?.kind, topic?.dmStatus, topic?.requester, actor]);
+  useEffect(() => {
     try { saveChatReadPositions(chatReadPositions); } catch {}
   }, [chatReadPositions]);
   useEffect(() => {
