@@ -22,8 +22,13 @@ function json(statusCode, body, headers = {}) {
 }
 
 function apiHeaders(config, extra = {}) {
-  return { apikey: config.supabaseKey, Authorization: 'Bearer ' + config.supabaseKey,
-    'Content-Type': 'application/json', ...extra };
+  const key = String(config.supabaseKey);
+  const headers = { apikey: key, 'Content-Type': 'application/json', ...extra };
+  // Current Supabase sb_* API keys are not JWTs. Sending one as a Bearer token
+  // makes PostgREST reject the request; the apikey header is sufficient. Keep
+  // the legacy service_role JWT in Authorization for existing deployments.
+  if (!key.startsWith('sb_')) headers.Authorization = 'Bearer ' + key;
+  return headers;
 }
 
 async function supabaseRequest(config, path, options = {}) {

@@ -32,12 +32,14 @@ test('staging state reads and actions use Supabase row compare-and-swap', async 
   const previous = { url: process.env.SUPABASE_URL, secret: process.env.SUPABASE_SECRET_KEY,
     service: process.env.SUPABASE_SERVICE_ROLE_KEY, token: process.env.KOMMENT_SYNC_TOKEN, fetch: global.fetch };
   process.env.SUPABASE_URL = 'https://pilot.supabase.test';
-  process.env.SUPABASE_SECRET_KEY = 'server-only-test-key';
+  process.env.SUPABASE_SECRET_KEY = 'sb_secret_server-only-test-key';
   delete process.env.SUPABASE_SERVICE_ROLE_KEY;
   process.env.KOMMENT_SYNC_TOKEN = 'fictional-demo-token';
   let row = null;
   let writes = 0;
+  const supabaseHeaders = [];
   global.fetch = async (url, options = {}) => {
+    supabaseHeaders.push(options.headers || {});
     const parsed = new URL(url);
     if (parsed.pathname === '/rest/v1/komment_demo_state' && options.method === 'GET')
       return new Response(JSON.stringify(row ? [row] : []), { status: 200 });
@@ -61,6 +63,9 @@ test('staging state reads and actions use Supabase row compare-and-swap', async 
     const initialBody = JSON.parse(initial.body);
     assert.equal(initial.statusCode, 200);
     assert.ok(initialBody.topics.some(topic => topic.id === 'hot-gist'));
+    assert.ok(supabaseHeaders.length > 0);
+    assert.ok(supabaseHeaders.every(headers => headers.apikey === 'sb_secret_server-only-test-key'));
+    assert.ok(supabaseHeaders.every(headers => !headers.Authorization));
 
     const action = { type: 'create', actor: 'a', position: CAMPUS,
       data: { id: 'staging-created-test', title: 'Staging test conversation', point: CAMPUS } };
