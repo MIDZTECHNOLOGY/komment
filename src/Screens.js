@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Animated, FlatList, Keyboard, KeyboardAvoidingView, Modal, PanResponder, Platform, Pressable, ScrollView, StatusBar, StyleSheet, TextInput, View, useWindowDimensions } from 'react-native';
 import { Image } from 'expo-image';
 import * as Clipboard from 'expo-clipboard';
@@ -271,7 +271,8 @@ function ReplyPreview({ c, members = [], message, personId, onCancel, onPress })
 }
 
 const ConversationMessage = React.memo(function ConversationMessage({ c, members, m, personId, quoted,
-  onMessageLayout, onMessageActions, onMessageContextMenu, onOpenProfile, onReply, onReplyPreviewPress, onReactMessage }) {
+  onMessageLayout, onMessageActions, onMessageContextMenu, onOpenProfile, onReply, onReplyPreviewPress, onReactMessage,
+  mobileLayout = Platform.OS !== 'web' }) {
   const index = members.indexOf(m.author);
   const n = index + 1;
   const isMine = m.author === personId;
@@ -299,6 +300,7 @@ const ConversationMessage = React.memo(function ConversationMessage({ c, members
   }), [swipeX]);
   const bubbleColor = isMine ? c.button : c.surface;
   const bubbleTextColor = isMine ? '#FFFFFF' : c.text;
+  const desktopWebLayout = Platform.OS === 'web' && !mobileLayout;
   const messageBody = m.uri ? <VoiceNote uri={m.uri} c={c} sent={isMine}
     style={{ backgroundColor: 'transparent', padding: 0 }}
     onLongPress={openActions} /> : m.imageUri ? <View style={{ gap: 6 }}>
@@ -306,7 +308,7 @@ const ConversationMessage = React.memo(function ConversationMessage({ c, members
     {!!m.text && <MentionText c={c} text={m.text} color={bubbleTextColor} />}
   </View> : <MentionText c={c} text={m.text} color={bubbleTextColor} />;
   const messageContent = <View style={{ backgroundColor: bubbleColor, borderRadius: 17, paddingHorizontal: 13,
-    paddingVertical: 9, ...(Platform.OS === 'web'
+    paddingVertical: 9, ...(desktopWebLayout
       ? (m.uri ? { width: '76%' } : { width: 'auto', flexShrink: 1, maxWidth: '72%', minWidth: 56 })
       : { width: m.uri ? '76%' : '88%' }),
     alignSelf: isMine ? 'flex-end' : 'flex-start', gap: 5 }}>
@@ -316,7 +318,7 @@ const ConversationMessage = React.memo(function ConversationMessage({ c, members
       <T c={c} size={12} color={isMine ? '#FFFFFF' : c.primary} weight="medium">{n ? 'User ' + n : 'Former member'}</T>
     </Pressable>}
     <Pressable onLongPress={openActions} delayLongPress={450}
-      onContextMenu={Platform.OS === 'web' && onMessageContextMenu ? event => {
+      onContextMenu={desktopWebLayout && onMessageContextMenu ? event => {
         event.preventDefault();
         const nativeEvent = event.nativeEvent || event;
         onMessageContextMenu(m, { x: nativeEvent.clientX ?? nativeEvent.pageX ?? 16,
@@ -369,12 +371,14 @@ const ConversationMessage = React.memo(function ConversationMessage({ c, members
 });
 
 export const ConversationMessages = React.memo(function ConversationMessages({ c, topic, personId,
-  onMessageLayout, onMessageActions, onMessageContextMenu, onOpenProfile, onReply, onReplyPreviewPress, onReactMessage }) {
+  onMessageLayout, onMessageActions, onMessageContextMenu, onOpenProfile, onReply, onReplyPreviewPress, onReactMessage,
+  mobileLayout = Platform.OS !== 'web' }) {
   const messagesById = React.useMemo(() => new Map(topic.messages.map(message => [message.id, message])), [topic.messages]);
   return <View style={{ gap: 14 }}>
     {topic.messages.map(message => <ConversationMessage key={message.id} c={c} members={topic.members} m={message}
       personId={personId} quoted={message.replyTo ? messagesById.get(message.replyTo) : null}
       onMessageLayout={onMessageLayout} onMessageActions={onMessageActions} onOpenProfile={onOpenProfile}
+      mobileLayout={mobileLayout}
       onMessageContextMenu={onMessageContextMenu} onReply={onReply} onReplyPreviewPress={onReplyPreviewPress}
       onReactMessage={onReactMessage} />)}
   </View>;
@@ -383,7 +387,8 @@ export const ConversationMessages = React.memo(function ConversationMessages({ c
 export function Chat({ c, topic, personId, now, back, onSend, onMembers, onVote, onLeave, onExtend, onDeleteConversation,
   onStartKeepOpenVote, onCastVote, syncStatus,
   readPosition, onReadPositionChange, onDeleteMessage, onReactMessage, onApproveJoin, onDenyJoin, onRequestDm, onRemoveMember,
-  profiles = {}, acceptedDmPeerIds = [], profilePeople = PEOPLE, isDirectMessage = false }) {
+  profiles = {}, acceptedDmPeerIds = [], profilePeople = PEOPLE, isDirectMessage = false,
+  mobileLayout = Platform.OS !== 'web' }) {
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const [draft, setDraft] = useState('');
   const inputRef = React.useRef(null);
@@ -391,6 +396,7 @@ export function Chat({ c, topic, personId, now, back, onSend, onMembers, onVote,
   const [webContextMenu, setWebContextMenu] = useState(null);
   const [emojiPickerMessage, setEmojiPickerMessage] = useState(null);
   const [replyTo, setReplyTo] = useState(null);
+  const desktopWebLayout = Platform.OS === 'web' && !mobileLayout;
   const mentionQuery = !isDirectMessage && draft.match(/(?:^|\s)@([a-z0-9]*)$/i);
   const mentionOptions = mentionQuery ? [
     ...(topic.admin === personId ? [{ token: '@all', label: 'Everyone', number: 0 }] : []),
@@ -692,7 +698,8 @@ export function Chat({ c, topic, personId, now, back, onSend, onMembers, onVote,
       onContentSizeChange={onMessagesContentSizeChange}>
       <ConversationMessages c={c} topic={topic} personId={personId} onOpenProfile={setProfileUserId}
         onMessageActions={setSelectedMessage} onMessageLayout={onMessageLayout} onReply={setReplyTo}
-        onMessageContextMenu={Platform.OS === 'web' ? (message, point) => setWebContextMenu({ message, ...point }) : undefined}
+        mobileLayout={mobileLayout}
+        onMessageContextMenu={desktopWebLayout ? (message, point) => setWebContextMenu({ message, ...point }) : undefined}
         onReactMessage={onReactMessage} onReplyPreviewPress={scrollToMessage} />
       {topic.ballot && topic.ballot.purpose !== 'keepConversation' && <Card c={c}>
         <T c={c} size={19} weight="bold">{topic.ballot.purpose === 'keepConversation' ? 'Keep conversation or delete?' : 'Continue or close?'}</T>
@@ -798,7 +805,7 @@ export function Chat({ c, topic, personId, now, back, onSend, onMembers, onVote,
         </View>
       </KeyboardAvoidingView>
     </Modal>
-    {selectedMessage && Platform.OS !== 'web' && <Sheet c={c} onDismiss={() => setSelectedMessage(null)}>
+    {selectedMessage && (!desktopWebLayout) && <Sheet c={c} onDismiss={() => setSelectedMessage(null)}>
       <PhoneReactionRow c={c} onPick={emoji => {
         const id = selectedMessage.id; setSelectedMessage(null); onReactMessage?.(id, emoji);
       }} />
@@ -940,13 +947,15 @@ export function Chat({ c, topic, personId, now, back, onSend, onMembers, onVote,
   </Page>;
 }
 
-export function Members({ c, topic, personId, people, back, onRemove, onAdd, onLeave, onRequestDm, onVote, onDeleteConversation }) {
+export function Members({ c, topic, personId, people, back, onRemove, onAdd, onLeave, onRequestDm, onVote, onDeleteConversation,
+  mobileLayout = Platform.OS !== 'web' }) {
   const [dialog, setDialog] = useState(null);
-  const isWeb = Platform.OS === 'web';
+  const isWeb = Platform.OS === 'web' && !mobileLayout;
   const [tab, setTab] = useState(isWeb ? null : 'Members');
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [preview, setPreview] = useState(null);
+  useEffect(() => setTab(isWeb ? null : 'Members'), [isWeb]);
   const admin = topic.admin === personId;
   const number = id => topic.members.indexOf(id) + 1;
   const media = topic.messages.filter(m => m.imageUri || m.uri);

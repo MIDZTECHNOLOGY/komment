@@ -125,7 +125,8 @@ export function ConversationListScreen({ c, topics, actor, readPositions = {}, o
   </Page>;
 }
 
-export function DmInboxScreen({ c, actor, dms, readPositions = {}, folder = 'inbox', onFolderChange, onMarkRequestsRead, selectedId, onBack, onResolve, onOpen }) {
+export function DmInboxScreen({ c, actor, dms, readPositions = {}, folder = 'inbox', onFolderChange, onMarkRequestsRead,
+  selectedId, onBack, onResolve, onOpen, mobileLayout = Platform.OS !== 'web' }) {
   const incoming = dms.filter(dm => dm.dmStatus === 'pending' && dm.recipient === actor);
   const outgoing = dms.filter(dm => dm.dmStatus === 'pending' && dm.requester === actor);
   const active = dms.filter(dm => dm.dmStatus === 'active' && dm.members.includes(actor));
@@ -137,7 +138,8 @@ export function DmInboxScreen({ c, actor, dms, readPositions = {}, folder = 'inb
   }, [folder, incoming.map(dm => `${dm.id}:${dm.messages?.at(-1)?.id || ''}`).join('|')]);
   const selected = id => selectedId === id;
   const selectFolder = id => onFolderChange?.(id);
-  const switcher = <View style={{ flexDirection: 'row', gap: 7, paddingHorizontal: Platform.OS === 'web' ? 14 : 0 }}>
+  const wideWebLayout = Platform.OS === 'web' && !mobileLayout;
+  const switcher = <View style={{ flexDirection: 'row', gap: 7, paddingHorizontal: wideWebLayout ? 14 : 0 }}>
     {[
       ['inbox', 'Inbox', inboxUnread],
       ['requests', 'Message requests', requestUnread],
@@ -186,7 +188,7 @@ export function DmInboxScreen({ c, actor, dms, readPositions = {}, folder = 'inb
   const inbox = inboxItems.length ? <>{inboxItems.map(dm => chatRow(dm, dm.dmStatus === 'pending'))}</> : <Card c={c}><T c={c} weight="medium">No private chats yet</T>
     <Note c={c}>Private conversations and sent message requests will appear in your inbox.</Note></Card>;
 
-  if (Platform.OS === 'web') return <View style={{ width: 370, maxWidth: '36%', minWidth: 305, minHeight: 0,
+  if (wideWebLayout) return <View style={{ width: 370, maxWidth: '36%', minWidth: 305, minHeight: 0,
     backgroundColor: c.bg, borderRightWidth: 1, borderColor: c.line }}>
     <View style={{ paddingHorizontal: 18, paddingTop: 18, paddingBottom: 14, gap: 14 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
@@ -213,11 +215,11 @@ export function DmInboxScreen({ c, actor, dms, readPositions = {}, folder = 'inb
   </Page>;
 }
 
-export function DmPendingScreen({ c, topic, actor, onBack, syncStatus }) {
+export function DmPendingScreen({ c, topic, actor, onBack, syncStatus, mobileLayout = Platform.OS !== 'web' }) {
   const recipientId = topic?.requester === actor ? topic.recipient : topic?.requester;
   const messages = topic?.messages || [];
   return <Page c={c} title={labelFor(recipientId)} subtitle="Message request sent" back={onBack}>
-    <View style={{ flex: 1, minHeight: 0, paddingHorizontal: Platform.OS === 'web' ? 24 : 18 }}>
+    <View style={{ flex: 1, minHeight: 0, paddingHorizontal: mobileLayout ? 18 : 24 }}>
       <ScrollView contentContainerStyle={{ flexGrow: 1, justifyContent: 'flex-end', paddingVertical: 18, gap: 10 }}>
         {messages.map(message => <View key={message.id} style={{ alignSelf: message.author === actor ? 'flex-end' : 'flex-start',
           maxWidth: '82%', paddingHorizontal: 14, paddingVertical: 10, borderRadius: 18,
@@ -237,11 +239,11 @@ export function DmPendingScreen({ c, topic, actor, onBack, syncStatus }) {
   </Page>;
 }
 
-export function DmRequestComposeScreen({ c, recipientId, onBack, onSend }) {
+export function DmRequestComposeScreen({ c, recipientId, onBack, onSend, mobileLayout = Platform.OS !== 'web' }) {
   const [message, setMessage] = useState('');
   const recipient = labelFor(recipientId);
   return <Page c={c} title={recipient} subtitle="Message request" back={onBack}>
-    <View style={{ flex: 1, minHeight: 0, paddingHorizontal: Platform.OS === 'web' ? 28 : 18 }}>
+    <View style={{ flex: 1, minHeight: 0, paddingHorizontal: mobileLayout ? 18 : 28 }}>
       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 26, gap: 10 }}>
         <View style={{ width: 92, height: 92, borderRadius: 46, backgroundColor: c.soft, alignItems: 'center', justifyContent: 'center' }}>
           <Icon name="person" color={c.primary} size={46} />

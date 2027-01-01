@@ -5,7 +5,8 @@ import { Action, Avatar, Brand, Card, Icon, MessageImage, T, VoiceNote } from '.
 import { INTERNET_RADIUS_METERS, groupPlaces } from './model';
 import mentionTools from './mentions';
 
-export default function MapScreen({ c, topics, position, now, playback, syncStatus, actor, readPositions = {}, onProfile, onOpen, onLocate }) {
+export default function MapScreen({ c, topics, position, now, playback, syncStatus, actor, readPositions = {},
+  mobileLayout = Platform.OS !== 'web', onProfile, onOpen, onLocate }) {
   const map = useRef(null);
   const [selected, select] = useState(null);
   const places = useMemo(() => groupPlaces(topics), [topics]);
@@ -49,7 +50,7 @@ export default function MapScreen({ c, topics, position, now, playback, syncStat
       <Pressable accessibilityLabel="Recenter map" onPress={() => { map.current?.animateToRegion({ ...position, latitudeDelta: .03, longitudeDelta: .03 }, 500); select(null); }}
         style={[s.round, { backgroundColor: c.surface }]}><Icon name="navigate-outline" color={c.primary} /></Pressable>
     </View>
-    {active && <Card c={c} style={Platform.OS === 'web' ? s.webPreview : s.preview}>
+    {active && <Card c={c} style={Platform.OS === 'web' && !mobileLayout ? s.webPreview : s.preview}>
       <View style={s.row}><T c={c} size={20} weight="bold" style={{ flex: 1 }}>{active.latest.title}</T>
         {mentionTools.hasUnreadMention(active.latest, actor, readPositions[`${actor}:${active.latest.id}`]) && <T c={c} color={c.primary} weight="bold">@</T>}
         <Pressable accessibilityLabel="Close preview" onPress={() => select(null)} style={[s.small, { backgroundColor: c.soft }]}>

@@ -493,22 +493,24 @@ export default function App() {
     const subscription = BackHandler.addEventListener('hardwareBackPress', handleHardwareBack);
     return () => subscription.remove();
   }, [screen, topic?.kind, topic?.closed, verifyOrigin]);
+  const mobileLayout = Platform.OS !== 'web' || windowWidth <= 560;
   const desktopWeb = Platform.OS === 'web' && windowWidth >= 900;
   const showWebRail = desktopWeb && !['welcome', 'signin', 'signup', 'code', 'signedIn', 'verifyIntro', 'verifyDocs', 'verifyPrompt', 'verifySuccess'].includes(screen);
   let content;
   if (screen === 'welcome') content = <WelcomeScreen c={c} onGuest={() => setScreen('map')}
     onSignIn={() => signIn('map')} onSignUp={() => { authOrigin.current = 'welcome'; setDestination('map'); setScreen('signup'); }} />;
-  if (screen === 'map') content = <MapScreen c={c} topics={visible} position={position}
+  if (screen === 'map') content = <MapScreen c={c} topics={visible} position={position} mobileLayout={mobileLayout}
     actor={actor} readPositions={chatReadPositions}
     now={now} playback={settings} syncStatus={sync.status}
     onProfile={() => { setWebSelectedSetting(null); setScreen('profile'); }} onCreate={create}
-    onOpen={id => open(id, Platform.OS === 'web' ? 'conversations' : 'map')} onLocate={locate} />;
+    onOpen={id => open(id, mobileLayout ? 'map' : 'conversations')} onLocate={locate} />;
   if (screen === 'dms') content = <DmInboxScreen c={c} actor={actor} dms={topics.filter(item => item.kind === 'dm')}
+    mobileLayout={mobileLayout}
     readPositions={chatReadPositions} folder={dmFolder} onFolderChange={setDmFolder} onMarkRequestsRead={markDmRequestsRead} selectedId={dmSelectedId}
     onBack={map} onResolve={resolveDm} onOpen={openDm} />;
-  if (screen === 'dm-compose' && pendingDmRecipient) content = <DmRequestComposeScreen c={c} recipientId={pendingDmRecipient}
+  if (screen === 'dm-compose' && pendingDmRecipient) content = <DmRequestComposeScreen c={c} mobileLayout={mobileLayout} recipientId={pendingDmRecipient}
     onBack={() => setScreen(dmOrigin.current)} onSend={text => startDm(pendingDmRecipient, text)} />;
-  if (screen === 'dm-pending' && topic?.kind === 'dm') content = <DmPendingScreen c={c} topic={topic} actor={actor}
+  if (screen === 'dm-pending' && topic?.kind === 'dm') content = <DmPendingScreen c={c} mobileLayout={mobileLayout} topic={topic} actor={actor}
     onBack={backFromDm} syncStatus={sync.status} />;
   if (screen === 'conversations') content = <ConversationListScreen c={c}
     actor={actor} readPositions={chatReadPositions}
@@ -540,7 +542,7 @@ export default function App() {
     }} onAdvance={advance} />;
   if (screen === 'detail') content = <SettingsDetail c={c} detail={detail} back={() => { if (desktopWeb) setWebSelectedSetting(null); setScreen('profile'); }} theme={theme} setTheme={setTheme}
     settings={settings} setSettings={setSettings} onReset={() => { setPosition(CAMPUS); map(); }} />;
-  if (screen === 'chat' && topic) content = <Chat key={topic.id} c={c} topic={topic} personId={actor} now={now}
+  if (screen === 'chat' && topic) content = <Chat key={topic.id} c={c} mobileLayout={mobileLayout} topic={topic} personId={actor} now={now}
     profiles={profiles} acceptedDmPeerIds={acceptedDmPeerIds} profilePeople={people}
     isDirectMessage={topic.kind === 'dm'} onRequestDm={topic.kind === 'dm' ? undefined : beginDm}
     onRemoveMember={topic.kind === 'dm' ? undefined : id => update(t => t.admin === actor && id !== actor ? removeMember(t, id, true) : t, { type: 'remove', data: { id } })}
@@ -555,7 +557,7 @@ export default function App() {
     onDeleteConversation={scheduleConversationDeletion}
     onStartKeepOpenVote={() => update(t => startKeepOpenVote(t, Date.now() + offset), { type: 'startKeepOpenVote' })}
     onCastVote={choice => update(t => castVote(t, actor, choice, Date.now() + offset), { type: 'vote', data: { choice } })} />;
-  if (screen === 'members' && topic) content = <Members c={c} topic={topic} personId={actor} back={chat} onLeave={leave}
+  if (screen === 'members' && topic) content = <Members c={c} mobileLayout={mobileLayout} topic={topic} personId={actor} back={chat} onLeave={leave}
     onVote={() => { voteOrigin.current = 'members'; setScreen('vote'); }} onDeleteConversation={scheduleConversationDeletion}
     onRequestDm={topic.kind === 'dm' ? undefined : beginDm}
     people={people.filter(p => eligible(p, topic))}
@@ -597,7 +599,7 @@ export default function App() {
         Choose a private chat from the inbox to see messages here.
       </T>
     </View>;
-    const leftPane = <DmInboxScreen c={c} actor={actor} dms={topics.filter(item => item.kind === 'dm')}
+    const leftPane = <DmInboxScreen c={c} mobileLayout={mobileLayout} actor={actor} dms={topics.filter(item => item.kind === 'dm')}
       readPositions={chatReadPositions} folder={dmFolder} onFolderChange={setDmFolder} onMarkRequestsRead={markDmRequestsRead}
       selectedId={screen === 'chat' || screen === 'dm-pending' ? topic?.id : dmSelectedId}
       onBack={map} onResolve={resolveDm} onOpen={openDm} />;
