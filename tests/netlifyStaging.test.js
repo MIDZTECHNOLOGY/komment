@@ -61,20 +61,26 @@ test('staging state reads and actions use Supabase row compare-and-swap', async 
   try {
     const initial = await handle(new Request('https://staging.example/state?actor=a', { headers: auth }));
     const initialBody = JSON.parse(initial.body);
-    assert.equal(initial.statusCode, 200);
+    assert.equal(initial.statusCode, 200, initial.body);
     assert.ok(initialBody.topics.some(topic => topic.id === 'hot-gist'));
     assert.ok(supabaseHeaders.length > 0);
     assert.ok(supabaseHeaders.every(headers => headers.apikey === 'sb_secret_server-only-test-key'));
     assert.ok(supabaseHeaders.every(headers => !headers.Authorization));
+
+    const acceptRules = { type: 'acceptRules', actor: 'a', data: { version: initialBody.rulesVersion } };
+    const accepted = await handle(new Request('https://staging.example/actions', {
+      method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify(acceptRules),
+    }));
+    assert.equal(accepted.statusCode, 200, accepted.body);
 
     const action = { type: 'create', actor: 'a', position: CAMPUS,
       data: { id: 'staging-created-test', title: 'Staging test conversation', point: CAMPUS } };
     const updated = await handle(new Request('https://staging.example/actions', {
       method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify(action),
     }));
-    assert.equal(updated.statusCode, 200);
+    assert.equal(updated.statusCode, 200, updated.body);
     assert.ok(JSON.parse(updated.body).topics.some(topic => topic.id === 'staging-created-test'));
-    assert.equal(writes, 1);
+    assert.equal(writes, 2);
 
     const denied = await handle(new Request('https://staging.example/state', { headers: { Authorization: 'Bearer wrong' } }));
     assert.equal(denied.statusCode, 401);

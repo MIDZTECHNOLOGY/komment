@@ -2,10 +2,19 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { initialState, advanceState, applyAction } = require('../src/onlineState');
 const { CAMPUS, INTERNET_RADIUS_METERS, CREATE_RADIUS_METERS, VOTE_TIME, DAY, visibleTopics } = require('../src/model');
+const RULES_VERSION = '2027-01-02-v2';
+
+function stateWithAcceptedRules(now) {
+  let state = initialState(now);
+  for (const actor of ['a', 'b', 'c']) state = applyAction(state, {
+    type: 'acceptRules', actor, data: { version: RULES_VERSION },
+  }, now);
+  return state;
+}
 
 test('two demo participants share a created conversation and messages', () => {
   const now = 1000000000;
-  let state = initialState(now);
+  let state = stateWithAcceptedRules(now);
   state = applyAction(state, { type: 'create', actor: 'a', position: CAMPUS, data: {
     id: 'shared', title: 'Study group', category: 'Education', tags: [], audience: 'Everyone', point: CAMPUS,
   } }, now);
@@ -24,7 +33,7 @@ test('two demo participants share a created conversation and messages', () => {
 test('outside-radius join requests show details only through admin approval and can be accepted or declined', () => {
   const now = 1000000000;
   const outside = { latitude: CAMPUS.latitude, longitude: CAMPUS.longitude + 0.011 };
-  let state = initialState(now);
+  let state = stateWithAcceptedRules(now);
   state = applyAction(state, { type: 'create', actor: 'a', position: CAMPUS, data: {
     id: 'boundary-flow', title: 'Campus conversation', category: 'Campus life', tags: [], audience: 'Everyone', point: CAMPUS,
   } }, now);
@@ -65,7 +74,7 @@ test('outside-radius join requests show details only through admin approval and 
 
 test('DM requests stay private until the recipient accepts, then support two-way chat', () => {
   const now = 1000000000;
-  let state = initialState(now);
+  let state = stateWithAcceptedRules(now);
   state = applyAction(state, { type: 'dmRequest', actor: 'a', data: { id: 'dm-a-b', recipient: 'b', text: 'Hello privately' } }, now + 1);
   let dm = state.topics.find(item => item.id === 'dm-a-b');
   assert.equal(dm.dmStatus, 'pending');
@@ -89,7 +98,7 @@ test('DM requests stay private until the recipient accepts, then support two-way
 
 test('conversation creation is allowed within 1 km and blocked beyond it', () => {
   const now = 1000000000;
-  let state = initialState(now);
+  let state = stateWithAcceptedRules(now);
   const withinRadius = { latitude: CAMPUS.latitude + 0.004, longitude: CAMPUS.longitude };
   const beyondRadius = { latitude: CAMPUS.latitude + 0.011, longitude: CAMPUS.longitude };
   assert.equal(CREATE_RADIUS_METERS, 1000);
@@ -105,7 +114,7 @@ test('conversation creation is allowed within 1 km and blocked beyond it', () =>
 test('direct internet joining works within 1 km', () => {
   const now = 1000000000;
   const withinRadius = { latitude: CAMPUS.latitude + 0.0085, longitude: CAMPUS.longitude };
-  let state = initialState(now);
+  let state = stateWithAcceptedRules(now);
   state = applyAction(state, { type: 'create', actor: 'a', position: CAMPUS, data: {
     id: 'internet-join', title: 'Internet radius test', category: 'Campus life', tags: [], audience: 'Everyone', point: CAMPUS,
   } }, now);
@@ -116,7 +125,7 @@ test('direct internet joining works within 1 km', () => {
 
 test('only the current admin can schedule deletion and members can start a keep-open vote', () => {
   const now = 1000000000;
-  let state = initialState(now);
+  let state = stateWithAcceptedRules(now);
   state = applyAction(state, { type: 'join', actor: 'b', topicId: 'library', position: CAMPUS }, now);
   assert.throws(() => applyAction(state, { type: 'deleteConversation', actor: 'b', topicId: 'library' }, now), /Only the conversation admin/);
   state = applyAction(state, { type: 'deleteConversation', actor: 'a', topicId: 'library' }, now);
@@ -130,7 +139,7 @@ test('only the current admin can schedule deletion and members can start a keep-
 
 test('shared state removes a conversation at the no-vote deletion deadline', () => {
   const now = 1000000000;
-  let state = initialState(now);
+  let state = stateWithAcceptedRules(now);
   state = applyAction(state, { type: 'create', actor: 'a', position: CAMPUS, data: {
     id: 'scheduled-delete', title: 'Delete test', category: 'Campus life', tags: [], audience: 'Everyone', point: CAMPUS,
   } }, now);
@@ -144,7 +153,7 @@ test('shared state removes a conversation at the no-vote deletion deadline', () 
 
 test('server clock resolves a shared ballot', () => {
   const now = 1000000000;
-  let state = initialState(now);
+  let state = stateWithAcceptedRules(now);
   state = applyAction(state, { type: 'startBallot', actor: 'a', topicId: 'library' }, now);
   state = applyAction(state, { type: 'vote', actor: 'a', topicId: 'library', data: { choice: 'continue' } }, now);
   state = advanceState(state, now + VOTE_TIME);

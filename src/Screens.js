@@ -10,7 +10,7 @@ import { Action, Avatar, Badge, Card, Chip, Field, Icon, MessageImage, Recorder,
 import { Content, Note, Page, Section, Sheet, Wrap } from './layout';
 import { CAMPUS, CATEGORIES, CREATE_RADIUS_METERS, distance, PEOPLE, classify } from './model';
 import { ALL_EMOJI, EMOJI_CATEGORIES } from './emojiData';
-export { AuthFlow, WelcomeScreen, LoadingScreen, VerificationFlow, Profile, WebProfilePane, SettingsDetail } from './SettingsScreens';
+export { AuthFlow, AgeEligibilityScreen, WelcomeScreen, LoadingScreen, VerificationFlow, Profile, WebProfilePane, SettingsDetail } from './SettingsScreens';
 
 export const emptyDraft = () => ({ title: '', category: 'Education', tags: [], point: CAMPUS });
 
@@ -272,15 +272,16 @@ function ReplyPreview({ c, members = [], message, personId, onCancel, onPress })
 
 const ConversationMessage = React.memo(function ConversationMessage({ c, members, m, personId, quoted,
   onMessageLayout, onMessageActions, onMessageContextMenu, onOpenProfile, onReply, onReplyPreviewPress, onReactMessage,
-  mobileLayout = Platform.OS !== 'web' }) {
+  blockedUsers = [], mobileLayout = Platform.OS !== 'web' }) {
   const index = members.indexOf(m.author);
   const n = index + 1;
   const isMine = m.author === personId;
   const reactionCounts = Object.entries(m.reactions || {}).reduce((counts, [, emoji]) => {
     counts[emoji] = (counts[emoji] || 0) + 1; return counts;
   }, {});
-  const canOpenProfile = !isMine && Boolean(onOpenProfile);
-  const openActions = onMessageActions ? () => onMessageActions(m) : undefined;
+  const hidden = !isMine && blockedUsers.includes(m.author);
+  const canOpenProfile = !hidden && !isMine && Boolean(onOpenProfile);
+  const openActions = !hidden && onMessageActions ? () => onMessageActions(m) : undefined;
   const swipeX = React.useRef(new Animated.Value(0)).current;
   const messageRef = React.useRef(m);
   const replyRef = React.useRef(onReply);
@@ -301,7 +302,7 @@ const ConversationMessage = React.memo(function ConversationMessage({ c, members
   const bubbleColor = isMine ? c.button : c.surface;
   const bubbleTextColor = isMine ? '#FFFFFF' : c.text;
   const desktopWebLayout = Platform.OS === 'web' && !mobileLayout;
-  const messageBody = m.uri ? <VoiceNote uri={m.uri} c={c} sent={isMine}
+  const messageBody = hidden ? <T c={c} size={13} color={c.muted}>Message hidden</T> : m.uri ? <VoiceNote uri={m.uri} c={c} sent={isMine}
     style={{ backgroundColor: 'transparent', padding: 0 }}
     onLongPress={openActions} /> : m.imageUri ? <View style={{ gap: 6 }}>
     <MessageImage uri={m.imageUri} />
@@ -312,7 +313,7 @@ const ConversationMessage = React.memo(function ConversationMessage({ c, members
       ? (m.uri ? { width: '76%' } : { width: 'auto', flexShrink: 1, maxWidth: '72%', minWidth: 56 })
       : { width: m.uri ? '76%' : '88%' }),
     alignSelf: isMine ? 'flex-end' : 'flex-start', gap: 5 }}>
-    {!isMine && <Pressable accessibilityRole={canOpenProfile ? 'button' : undefined}
+    {!isMine && !hidden && <Pressable accessibilityRole={canOpenProfile ? 'button' : undefined}
       accessibilityLabel={`View profile for User ${n || 'former member'}`}
       disabled={!canOpenProfile} onPress={() => onOpenProfile?.(m.author)}>
       <T c={c} size={12} color={isMine ? '#FFFFFF' : c.primary} weight="medium">{n ? 'User ' + n : 'Former member'}</T>
@@ -326,7 +327,7 @@ const ConversationMessage = React.memo(function ConversationMessage({ c, members
       } : undefined}
       disabled={!openActions}
       accessibilityHint={openActions ? 'Long press for message actions' : undefined} style={{ gap: 5 }}>
-      {!!m.replyTo && <ReplyPreview c={c} members={members} message={quoted} personId={personId}
+      {!hidden && !!m.replyTo && <ReplyPreview c={c} members={members} message={quoted} personId={personId}
         onPress={() => onReplyPreviewPress?.(m.replyTo)} />}
       {messageBody}
       <View style={{ flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-end', gap: 3 }}>
@@ -336,7 +337,7 @@ const ConversationMessage = React.memo(function ConversationMessage({ c, members
         </View>}
       </View>
     </Pressable>
-    {Object.keys(reactionCounts).length > 0 && <View style={{ alignSelf: isMine ? 'flex-end' : 'flex-start', flexDirection: 'row', gap: 4,
+    {!hidden && Object.keys(reactionCounts).length > 0 && <View style={{ alignSelf: isMine ? 'flex-end' : 'flex-start', flexDirection: 'row', gap: 4,
       flexWrap: 'wrap', marginTop: -2 }}>
       {Object.entries(reactionCounts).map(([emoji, count]) => <Pressable key={emoji} accessibilityRole="button"
         accessibilityLabel={`${emoji} reaction, ${count} ${count === 1 ? 'person' : 'people'}`}
@@ -360,7 +361,7 @@ const ConversationMessage = React.memo(function ConversationMessage({ c, members
     </Animated.View>}
     <Animated.View style={{ flex: 1, flexDirection: 'row', gap: 10, alignItems: 'flex-start',
       transform: [{ translateX: swipeX }] }}>
-      {!isMine && <Pressable accessibilityRole="button" accessibilityLabel={`View profile for User ${n || 'former member'}`}
+      {!isMine && !hidden && <Pressable accessibilityRole="button" accessibilityLabel={`View profile for User ${n || 'former member'}`}
         onPress={() => onOpenProfile?.(m.author)}><Avatar c={c} number={n || 1} size={32} /></Pressable>}
       <View style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center',
         justifyContent: isMine ? 'flex-end' : 'flex-start' }}>
@@ -372,11 +373,12 @@ const ConversationMessage = React.memo(function ConversationMessage({ c, members
 
 export const ConversationMessages = React.memo(function ConversationMessages({ c, topic, personId,
   onMessageLayout, onMessageActions, onMessageContextMenu, onOpenProfile, onReply, onReplyPreviewPress, onReactMessage,
-  mobileLayout = Platform.OS !== 'web' }) {
+  blockedUsers = [], mobileLayout = Platform.OS !== 'web' }) {
   const messagesById = React.useMemo(() => new Map(topic.messages.map(message => [message.id, message])), [topic.messages]);
   return <View style={{ gap: 14 }}>
     {topic.messages.map(message => <ConversationMessage key={message.id} c={c} members={topic.members} m={message}
       personId={personId} quoted={message.replyTo ? messagesById.get(message.replyTo) : null}
+      blockedUsers={blockedUsers}
       onMessageLayout={onMessageLayout} onMessageActions={onMessageActions} onOpenProfile={onOpenProfile}
       mobileLayout={mobileLayout}
       onMessageContextMenu={onMessageContextMenu} onReply={onReply} onReplyPreviewPress={onReplyPreviewPress}
@@ -388,6 +390,7 @@ export function Chat({ c, topic, personId, now, back, onSend, onMembers, onVote,
   onStartKeepOpenVote, onCastVote, syncStatus,
   readPosition, onReadPositionChange, onDeleteMessage, onReactMessage, onApproveJoin, onDenyJoin, onRequestDm, onRemoveMember,
   profiles = {}, acceptedDmPeerIds = [], profilePeople = PEOPLE, isDirectMessage = false,
+  blockedUsers = [], rulesAccepted = false, accountRestricted = false, onNeedRules, onReport, onBlockUser,
   mobileLayout = Platform.OS !== 'web' }) {
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const [draft, setDraft] = useState('');
@@ -395,6 +398,9 @@ export function Chat({ c, topic, personId, now, back, onSend, onMembers, onVote,
   const [selectedMessage, setSelectedMessage] = useState(null);
   const [webContextMenu, setWebContextMenu] = useState(null);
   const [emojiPickerMessage, setEmojiPickerMessage] = useState(null);
+  const [reportTarget, setReportTarget] = useState(null);
+  const [reportReason, setReportReason] = useState('other');
+  const [reportDetails, setReportDetails] = useState('');
   const [replyTo, setReplyTo] = useState(null);
   const desktopWebLayout = Platform.OS === 'web' && !mobileLayout;
   const mentionQuery = !isDirectMessage && draft.match(/(?:^|\s)@([a-z0-9]*)$/i);
@@ -424,6 +430,35 @@ export function Chat({ c, topic, personId, now, back, onSend, onMembers, onVote,
   const [resolvingJoinRequest, setResolvingJoinRequest] = useState(false);
   const handledJoinRequests = React.useRef(new Set());
   const recorder = React.useRef(null);
+  const openReport = target => {
+    setSelectedMessage(null);
+    setWebContextMenu(null);
+    setProfileUserId(null);
+    setReportTarget(target);
+    setReportReason('other');
+    setReportDetails('');
+  };
+  const submitReport = async () => {
+    if (!reportTarget) return;
+    const target = reportTarget;
+    const ok = await onReport?.(target, reportReason, reportDetails);
+    if (ok !== false) setReportTarget(null);
+  };
+  const toggleBlockProfile = () => {
+    const target = profileUserId;
+    const blocked = blockedUsers.includes(target);
+    const number = Math.max(1, topic.members.indexOf(target) + 1);
+    setProfileUserId(null);
+    if (blocked) {
+      showAppAlert('Unblock account?', `User ${number} can contact you privately again.`, [
+        { text: 'Cancel', style: 'cancel' }, { text: 'Unblock', onPress: () => { void onBlockUser?.(target); } },
+      ]);
+    } else {
+      showAppAlert(`Block User ${number}?`, 'They cannot send you private requests or messages. Their group posts will appear as “Message hidden” for you.', [
+        { text: 'Cancel', style: 'cancel' }, { text: 'Block', style: 'destructive', onPress: () => { void onBlockUser?.(target); } },
+      ]);
+    }
+  };
   const sendingRef = React.useRef(false);
   const scrollRef = React.useRef(null);
   const messageLayouts = React.useRef({});
@@ -578,6 +613,8 @@ export function Chat({ c, topic, personId, now, back, onSend, onMembers, onVote,
     requestAnimationFrame(recordLastReadMessage);
   };
   const pickImage = async () => {
+    if (!rulesAccepted) { onNeedRules?.(); return; }
+    if (accountRestricted) { showAppAlert('Posting unavailable', 'This account cannot post while a moderation restriction is active.'); return; }
     try {
       const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsMultipleSelection: false, quality: .85 });
       if (!result.canceled && result.assets?.[0]) {
@@ -621,6 +658,8 @@ export function Chat({ c, topic, personId, now, back, onSend, onMembers, onVote,
     finally { setEditingImage(false); setSending(false); }
   };
   const sendMessage = async () => {
+    if (!rulesAccepted) { onNeedRules?.(); return; }
+    if (accountRestricted) { showAppAlert('Posting unavailable', 'This account cannot post while a moderation restriction is active.'); return; }
     if (sendingRef.current) return;
     sendingRef.current = true;
     setSending(true);
@@ -668,6 +707,11 @@ export function Chat({ c, topic, personId, now, back, onSend, onMembers, onVote,
       <T c={c} size={21} weight="bold">{isDirectMessage ? 'Private message' : topic.title}</T>
       <T c={c} size={12} color={c.muted}>{topic.closed ? 'Closed · final vote' : isDirectMessage ? 'Private · just you two' : topic.members.length + ' members'}</T>
     </Pressable>
+    {onReport && <Pressable accessibilityRole="button" accessibilityLabel="Report conversation" onPress={() => openReport({
+      targetType: 'conversation', targetId: topic.id, topicId: topic.id,
+    })} style={{ width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: c.surface }}>
+      <Icon name="flag-outline" color={c.primary} size={19} />
+    </Pressable>}
   </View>}>
     {topic.deleteRequest && <View style={{ paddingHorizontal: 24, paddingBottom: 8 }}>
       <Card c={c} tint>
@@ -702,7 +746,7 @@ export function Chat({ c, topic, personId, now, back, onSend, onMembers, onVote,
         onMessageActions={setSelectedMessage} onMessageLayout={onMessageLayout} onReply={setReplyTo}
         mobileLayout={mobileLayout}
         onMessageContextMenu={desktopWebLayout ? (message, point) => setWebContextMenu({ message, ...point }) : undefined}
-        onReactMessage={onReactMessage} onReplyPreviewPress={scrollToMessage} />
+        onReactMessage={onReactMessage} onReplyPreviewPress={scrollToMessage} blockedUsers={blockedUsers} />
       {topic.ballot && topic.ballot.purpose !== 'keepConversation' && <Card c={c}>
         <T c={c} size={19} weight="bold">{topic.ballot.purpose === 'keepConversation' ? 'Keep conversation or delete?' : 'Continue or close?'}</T>
         <Note c={c}>{topic.ballot.purpose === 'keepConversation'
@@ -752,7 +796,11 @@ export function Chat({ c, topic, personId, now, back, onSend, onMembers, onVote,
           onSubmitEditing={Platform.OS === 'web' ? () => { void sendMessage(); } : undefined}
           returnKeyType={Platform.OS === 'web' ? 'send' : 'default'}
           style={{ flex: 1, minWidth: 0, backgroundColor: c.surface, color: c.text, borderRadius: 24, paddingHorizontal: 14, paddingVertical: 12, fontFamily: 'Poppins_400Regular' }} />}
-        <Recorder ref={recorder} c={c} onSend={async uri => {
+        <Recorder ref={recorder} c={c} canStart={async () => {
+          if (!rulesAccepted) { onNeedRules?.(); return false; }
+          if (accountRestricted) { showAppAlert('Posting unavailable', 'This account cannot post while a moderation restriction is active.'); return false; }
+          return true;
+        }} onSend={async uri => {
           const sent = await onSend({ uri, ...(replyTo ? { replyTo: replyTo.id } : {}) });
           if (sent) { setReplyTo(null); scrollToLatest(true); }
           return sent;
@@ -815,11 +863,28 @@ export function Chat({ c, topic, personId, now, back, onSend, onMembers, onVote,
       {!topic.closed && <Action c={c} secondary icon="return-up-back-outline" label="Reply" onPress={() => {
         setReplyTo(selectedMessage); setSelectedMessage(null);
       }} />}
+      {selectedMessage.author !== personId && onReport && <Action c={c} secondary icon="flag-outline" label="Report message" onPress={() => openReport({
+        targetType: 'message', targetId: selectedMessage.id, topicId: topic.id,
+      })} />}
       {(selectedMessage.author === personId || (topic.kind !== 'dm' && topic.admin === personId)) &&
         <Action c={c} secondary icon="trash-outline" label="Delete" onPress={() => {
           const id = selectedMessage.id; setSelectedMessage(null); onDeleteMessage?.(id);
         }} />}
       <Action c={c} label="Cancel" secondary onPress={() => setSelectedMessage(null)} />
+    </Sheet>}
+    {reportTarget && <Sheet c={c} onDismiss={() => setReportTarget(null)}>
+      <T c={c} size={20} weight="bold">Report {reportTarget.targetType === 'message' ? 'message' : reportTarget.targetType}</T>
+      <Note c={c}>Choose the closest reason. Reports are sent to the pilot moderation queue.</Note>
+      <Wrap>{[
+        ['harassment', 'Harassment'], ['threats', 'Threats'], ['targeted-violence', 'Targeted violence'], ['sexual-content', 'Sexual content'],
+        ['child-safety', 'Child safety'], ['personal-information', 'Private info'], ['spam', 'Spam'], ['other', 'Other'],
+      ].map(([id, label]) => <Chip key={id} c={c} label={label} active={reportReason === id} onPress={() => setReportReason(id)} />)}</Wrap>
+      <TextInput value={reportDetails} onChangeText={setReportDetails} maxLength={500} multiline
+        placeholder="Add details (optional)" placeholderTextColor={c.muted}
+        style={{ minHeight: 84, maxHeight: 150, color: c.text, backgroundColor: c.bg, borderRadius: 16, padding: 13,
+          fontFamily: 'Poppins_400Regular', textAlignVertical: 'top' }} />
+      <Action c={c} label="Submit report" onPress={() => { void submitReport(); }} />
+      <Action c={c} secondary label="Cancel" onPress={() => setReportTarget(null)} />
     </Sheet>}
     {webContextMenu && Platform.OS === 'web' && <Modal transparent visible animationType="fade"
       onRequestClose={() => setWebContextMenu(null)}>
@@ -839,6 +904,11 @@ export function Chat({ c, topic, personId, now, back, onSend, onMembers, onVote,
             }} style={webMenuItemStyle}>
               <Icon name="return-up-back-outline" color={c.text} size={18} /><T c={c} size={14} weight="medium">Reply</T>
             </Pressable>
+            {webContextMenu.message.author !== personId && onReport && <Pressable accessibilityRole="button" onPress={() => openReport({
+              targetType: 'message', targetId: webContextMenu.message.id, topicId: topic.id,
+            })} style={webMenuItemStyle}>
+              <Icon name="flag-outline" color={c.danger} size={18} /><T c={c} size={14} weight="medium" color={c.danger}>Report message</T>
+            </Pressable>}
             <Pressable accessibilityRole="button" onPress={async () => {
               const message = webContextMenu.message;
               setWebContextMenu(null);
@@ -900,8 +970,8 @@ export function Chat({ c, topic, personId, now, back, onSend, onMembers, onVote,
           <Note c={c}>Display name</Note><T c={c} size={12}>{viewedPerson?.label || `User ${profileNumber}`}</T>
         </View>
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 12 }}>
-          <Note c={c}>Identity verification</Note><T c={c} size={12} color={viewedPerson?.verified ? c.live : c.muted}>
-            {viewedPerson?.verified ? 'Verified' : 'Not verified'}</T>
+          <Note c={c}>Eligibility check</Note><T c={c} size={12} color={viewedPerson?.verified ? c.live : c.muted}>
+            {viewedPerson?.verified ? 'Demo only' : 'Not checked'}</T>
         </View>
         <Note c={c}>Sign-in contact and private account details are never shared here.</Note>
       </Card> : guestProfile ? <Card c={c} tint>
@@ -936,6 +1006,21 @@ export function Chat({ c, topic, personId, now, back, onSend, onMembers, onVote,
           <Icon name="chatbubble-ellipses-outline" color={c.primary} size={23} />
         </View><T c={c} size={12}>{guestProfile ? 'Guest account' : acceptedDmPeerIds.includes(profileUserId) ? 'Message' : 'Message request'}</T>
       </Pressable>}
+      {profileUserId !== personId && onBlockUser && <Pressable accessibilityRole="button"
+        accessibilityLabel={blockedUsers.includes(profileUserId) ? 'Unblock participant' : 'Block participant'}
+        onPress={toggleBlockProfile} style={{ alignItems: 'center', gap: 4 }}>
+        <View style={{ width: 48, height: 48, borderRadius: 24, backgroundColor: c.soft, alignItems: 'center', justifyContent: 'center' }}>
+          <Icon name={blockedUsers.includes(profileUserId) ? 'checkmark-circle-outline' : 'ban-outline'}
+            color={blockedUsers.includes(profileUserId) ? c.primary : c.danger} size={23} />
+        </View><T c={c} size={12}>{blockedUsers.includes(profileUserId) ? 'Unblock' : 'Block'}</T>
+      </Pressable>}
+      {profileUserId !== personId && onReport && <Pressable accessibilityRole="button" accessibilityLabel="Report participant" onPress={() => openReport({
+        targetType: 'user', targetId: profileUserId, topicId: topic.id,
+      })} style={{ alignItems: 'center', gap: 4 }}>
+        <View style={{ width: 48, height: 48, borderRadius: 24, backgroundColor: c.soft, alignItems: 'center', justifyContent: 'center' }}>
+          <Icon name="flag-outline" color={c.danger} size={23} />
+        </View><T c={c} size={12}>Report user</T>
+      </Pressable>}
       {topic.admin === personId && profileUserId !== personId && topic.members.includes(profileUserId) && onRemoveMember &&
         <Pressable accessibilityRole="button" accessibilityLabel="Remove participant" onPress={() => {
           const member = profileUserId;
@@ -962,6 +1047,7 @@ export function Chat({ c, topic, personId, now, back, onSend, onMembers, onVote,
 }
 
 export function Members({ c, topic, personId, people, back, onRemove, onAdd, onLeave, onRequestDm, onVote, onDeleteConversation,
+  blockedUsers = [], onReportUser, onBlockUser,
   mobileLayout = Platform.OS !== 'web' }) {
   const [dialog, setDialog] = useState(null);
   const isWeb = Platform.OS === 'web' && !mobileLayout;
@@ -1008,6 +1094,14 @@ export function Members({ c, topic, personId, people, back, onRemove, onAdd, onL
             style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
             <Avatar c={c} number={number(id)} /><T c={c} weight="medium">User {number(id)}</T>
           </Pressable>
+          {id !== personId && onReportUser && <Pressable accessibilityRole="button" accessibilityLabel={`Report User ${number(id)}`}
+            onPress={() => onReportUser(id, topic.id)} style={{ padding: 7 }}><Icon name="flag-outline" color={c.danger} size={18} /></Pressable>}
+          {id !== personId && onBlockUser && <Pressable accessibilityRole="button"
+            accessibilityLabel={`${blockedUsers.includes(id) ? 'Unblock' : 'Block'} User ${number(id)}`}
+            onPress={() => onBlockUser(id)} style={{ padding: 7 }}>
+            <Icon name={blockedUsers.includes(id) ? 'checkmark-circle-outline' : 'ban-outline'}
+              color={blockedUsers.includes(id) ? c.primary : c.danger} size={18} />
+          </Pressable>}
           {id === topic.admin && <Badge c={c} label="Admin" tone="pink" />}
           {id === personId && <Badge c={c} label="You" tone="aqua" />}
           {admin && id !== personId && <Pressable onPress={() => setDialog(id)} style={{ padding: 8 }}><Icon name="ellipsis-horizontal" color={c.primary} /></Pressable>}

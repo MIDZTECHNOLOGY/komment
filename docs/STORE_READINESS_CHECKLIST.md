@@ -1,6 +1,6 @@
 # Komment — App Store and UGC readiness
 
-**Status checked:** 28 December 2026
+**Status checked:** 2 January 2027
 
 **Purpose:** Track required product, moderation and privacy work before submitting Komment to Google Play and Apple App Store.
 
@@ -9,8 +9,10 @@
 - Komment supports anonymous, user-generated group conversation. Store review requires real safety controls; topic-first design does not remove that requirement.
 - The owner has added private one-to-one DMs as a required feature alongside group conversations. The Android demo now has a request inbox and accepted text/image/voice chat. It uses simulated, client-supplied account IDs and is not production authentication; real server-enforced identity and authorization are still required before real private messages.
 - A declined outside-radius join request or admin removal locks that account out of that conversation: the account cannot self-rejoin or submit another request. An explicit admin add is a separate override.
-- `src/SettingsScreens.js` exposes **Blocked users** and **Report history**, but the detail screen is currently placeholder content and stores no real reports.
-- No message/conversation report path, functional user-block action, moderation queue, community-rules acceptance, account-deletion flow or published support/privacy page was found in the current app/repository.
+- The pilot now includes versioned community-rules acceptance, report actions for messages/conversations/users, hosted report and appeal state, a moderator queue, user blocking, and an in-app blocked-user list. These are demo/pilot controls, not proof of production moderation coverage.
+- Blocking is per account: it prevents direct-message contact and hides the blocked person’s group messages for the blocker. It does not remove the person or their messages for other group members; moderator content removal is a separate action.
+- Account deletion and public `/account-deletion` and `/privacy` routes are implemented. Safety, child-safety, deletion, and privacy contacts still use visibly labelled demo placeholders. Production authentication, reviewer staffing, retention policy, and final store disclosures are not complete.
+- Text filtering is a limited pilot ruleset. Image, voice, and profile-photo content are not screened; automated server-side media screening remains deferred until after the pilot.
 - Account and identity verification are simulations. Do not represent them as real verification or collect real identity documents in this pilot.
 - The account-deletion requirements below apply if a person can create an app account, even if some app features remain available to guests.
 
@@ -18,41 +20,47 @@
 
 ### 1. Terms and community rules
 
-- [ ] Write plain-language terms and community rules for topic creation, messages, images and voice notes.
+- [x] Add pilot community rules and versioned acceptance before users create or upload content.
+- [ ] Publish and legally review complete terms and community rules for topic creation, messages, images and voice notes.
 - [ ] Define prohibited content and behavior, including harassment, threats, sexual content involving minors, personal-location exposure and impersonation.
-- [ ] Ask users to accept the rules before creating or uploading user-generated content; preserve the acceptance version/time.
-- [ ] Link the rules in account creation, conversation creation, profile/settings and the public web site.
+- [x] Ask users to accept the pilot rules before creating or uploading user-generated content; preserve the accepted version/time in shared pilot state.
+- [ ] Publish the rules on the public web site and link them from account creation, conversation creation, profile/settings and store listings.
 
 ### 2. Reporting and blocking
 
-- [ ] Add clearly labelled **Report message/content**, **Report conversation** and **Report user** actions where the relevant content/member is visible.
-- [ ] Persist each report on the hosted service with target, reason, reporter, time and status. Do not store report records only on the phone.
-- [ ] Add a functional **Block user** action keyed by the stable private account ID, not the temporary numbered display name.
-- [x] Blocking stops that person's DM requests and messages; their posts remain visible in shared group conversations.
-- [ ] Keep the DM block action distinct from an admin removing a member from a group conversation.
-- [ ] Show a confirmation and a way to unblock from Profile → Blocked users.
+- [x] Add clearly labelled **Report message/content**, **Report conversation** and **Report user** actions where the relevant content/member is visible.
+- [x] Persist pilot reports on the hosted service with target, reason, reporter, time and status.
+- [x] Add pilot **Block user** controls keyed by account ID rather than the public numbered label.
+- [x] Blocking stops that person's DM requests/messages and hides their group posts from the blocker; other group members still see those posts unless a moderator removes them.
+- [x] Keep user blocking distinct from an admin removing a member from a group conversation.
+- [x] Show a block confirmation and provide unblock controls in Settings → Blocked users.
+- [ ] Replace demo identity with production-authenticated stable account IDs and verify both sides of block/unblock with real accounts.
 
 ### 3. Moderation and contact
 
-- [ ] Provide a private moderator view/queue for reports with status, evidence reference, action and timestamp.
-- [ ] Let a moderator remove violating content and suspend/remove accounts or conversation access; record the action.
-- [ ] Set a human review process and response target for reports. The current volunteer owner can be the initial pilot moderator if they explicitly accept this role.
-- [ ] Publish a working support/moderation email or contact form in the app and store listing.
-- [ ] Add an appeal/contact route for people affected by a moderation action.
+- [x] Add a pilot moderator view/queue for reports with status, content context, action and timestamp.
+- [x] Let pilot moderators remove violating content or restrict an account and record the action; support appeals and restore/restriction decisions.
+- [x] Add clearly labelled demo representatives and dummy response targets for pilot walkthroughs.
+- [ ] Replace demo contacts and representatives, activate individual secure staff credentials, and approve a staffed review process and response targets before launch.
+- [ ] Publish monitored support/moderation contact details in the app and store listing.
+- [x] Add an in-app appeal route for people affected by a posting restriction.
 
 ### 4. Account and data deletion
 
-- [ ] Add a discoverable in-app **Delete account** action.
-- [ ] Publish a working web page where a person can request deletion from outside the app; add that URL to Play Console.
-- [ ] Delete associated account data and user-generated content on a completed request, including messages, images, voice files and identifiable metadata, except data that must be retained for a documented legal/security reason.
-- [ ] Document deletion timing and any retention exception in the privacy policy and confirm it agrees with the conversation-close retention rule.
+- [x] Add a discoverable in-app deletion action for signed-in pilot accounts and guest-session data under Settings → Account deletion.
+- [x] Implement the public `/account-deletion` request page; its demo email is visibly unmonitored. Configure and test a monitored contact and then add the direct page URL to Play Console.
+- [x] The pilot action removes account-linked profile data, authored messages, DMs, memberships, join requests, reactions, blocks, read markers, reports and appeals from active state; local and hosted services remove orphaned uploaded media.
+- [ ] Replace simulated demo identities with production account deletion, set and publish external-request processing time, document retention exceptions and backup expiry, and align the policy with conversation-close retention before submission.
 
 ### 5. Privacy and store declarations
 
-- [ ] Publish a non-PDF, publicly reachable privacy policy and link it inside each client and in the store listing.
-- [ ] Inventory account/auth data, approximate and precise location, age/eligibility fields, messages, images, voice recordings, reports, and service logs.
-- [ ] State purpose, sharing, retention and deletion for each data category. Make location and microphone use user-initiated and explain the relevant screen prompt.
+- [x] Add the non-PDF `/privacy` page and in-app privacy disclosures. Deploy the page, replace its demo privacy contact and missing developer identity, and link the live URL inside each client and in both store listings.
+- [x] Inventory pilot account/session IDs, profile photos/visibility, precise location in join requests and conversation points, simulated age/eligibility, messages, images, voice recordings, reports, appeals, blocks, read markers, and service-provider request logs.
+- [x] The in-app and web pilot notice states purposes, recipients/providers, user controls and the currently unset retention policy. Confirm provider/backup retention and a real retention schedule before treating the policy as final.
+- [ ] Make location and microphone use match the user-initiated disclosures on each final build and verify third-party SDK/provider behavior.
 - [ ] Complete Google Play Data safety/data-deletion answers and Apple privacy disclosures accurately; set content/age ratings consistent with actual pilot topics and moderation.
+- [x] Add an 18+ pilot entry gate that discards the entered birth date and stores only the local eligibility result; label simulated restricted-topic eligibility honestly.
+- [ ] Before release, integrate Google Play age-restricted functionality tools and server-side enforcement so minors and unknown-age sessions cannot use anonymous chat; complete the Play target audience/IARC and Apple age-rating questionnaires against final shipped features.
 - [ ] Supply reviewer instructions and working test credentials, without real private identity documents.
 
 ## Product decision still needed

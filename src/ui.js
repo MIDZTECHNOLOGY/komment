@@ -187,7 +187,7 @@ function Player({ uri, c, autoplay = false, volume = 1, onLongPress, sent = fals
 
 export function VoiceNote(props) { return props.uri ? <Player key={props.uri} {...props} /> : null; }
 
-export const Recorder = React.forwardRef(function Recorder({ c, onSend, onStateChange }, ref) {
+export const Recorder = React.forwardRef(function Recorder({ c, onSend, onStateChange, canStart }, ref) {
   const recorder = useAudioRecorder({ ...RecordingPresets.HIGH_QUALITY, directory: 'document', isMeteringEnabled: true });
   const state = useAudioRecorderState(recorder);
   const [busy, setBusy] = useState(false);
@@ -253,6 +253,7 @@ export const Recorder = React.forwardRef(function Recorder({ c, onSend, onStateC
         pausedState.current = false;
         setPaused(false);
       } else {
+        if (canStart && !(await canStart())) return;
         const permission = await AudioModule.requestRecordingPermissionsAsync();
         if (!permission.granted) { setError('Microphone permission is needed for voice notes.'); return; }
         await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });

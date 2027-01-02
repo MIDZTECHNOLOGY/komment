@@ -1,10 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Linking, Pressable, ScrollView, TextInput, View } from 'react-native';
+import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, TextInput, View } from 'react-native';
 import { Image } from 'expo-image';
 import * as Clipboard from 'expo-clipboard';
 import { Action, Badge, Brand, Card, Chip, Field, Icon, SettingRow, T, Toggle } from './ui';
 import { Content, Note, Page, Section, Sheet, Wrap } from './layout';
 import { PEOPLE } from './model';
+import moderationPolicy from './moderationPolicy';
 
 function Illustration({ c, kind = 'map' }) {
   return <View style={{ height: 155, borderRadius: 24, overflow: 'hidden', backgroundColor: kind === 'map' ? '#DFEDDA' : c.tint }}>
@@ -25,6 +26,49 @@ function Illustration({ c, kind = 'map' }) {
         <Icon name="checkmark" color="#fff" size={34} /></View>
     </View>}
   </View>;
+}
+
+export function AgeEligibilityScreen({ c, onContinue, onBlocked, initiallyBlocked = false }) {
+  const [dateOfBirth, setDateOfBirth] = useState('');
+  const [error, setError] = useState('');
+  const [blocked, setBlocked] = useState(initiallyBlocked);
+  const checkAge = () => {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateOfBirth.trim());
+    if (!match) { setError('Enter your date of birth as YYYY-MM-DD.'); return; }
+    const [, year, month, day] = match;
+    const birthDate = new Date(Number(year), Number(month) - 1, Number(day));
+    if (Number(year) < 1900 || birthDate.getFullYear() !== Number(year) || birthDate.getMonth() !== Number(month) - 1 || birthDate.getDate() !== Number(day) || birthDate > new Date()) {
+      setError('Enter a valid date of birth.'); return;
+    }
+    const today = new Date();
+    let age = today.getFullYear() - birthDate.getFullYear();
+    if (today.getMonth() < birthDate.getMonth() || (today.getMonth() === birthDate.getMonth() && today.getDate() < birthDate.getDate())) age -= 1;
+    setError('');
+    if (age < 18) { setBlocked(true); onBlocked?.(); return; }
+    onContinue?.();
+  };
+  return <Page c={c} brand><Content>
+    <View style={{ alignItems: 'center', gap: 12, paddingVertical: 24 }}>
+      <Icon name="shield-checkmark" color={c.primary} size={54} />
+      <T c={c} size={24} weight="bold" style={{ textAlign: 'center' }}>Age eligibility</T>
+      <Note c={c} style={{ textAlign: 'center' }}>Komment is an adult pilot for people aged 18 or older. Enter your date of birth to continue.</Note>
+    </View>
+    {blocked ? <Card c={c} tint>
+      <T c={c} weight="bold">You can’t use Komment yet</T>
+      <Note c={c}>This pilot is limited to adults 18 and older. Chat and profile features are unavailable for this account.</Note>
+    </Card> : <>
+      <Card c={c} style={{ gap: 8 }}>
+        <T c={c} weight="medium">Date of birth</T>
+        <TextInput value={dateOfBirth} onChangeText={value => { setDateOfBirth(value); setError(''); }}
+          accessibilityLabel="Date of birth, year month day" placeholder="YYYY-MM-DD" placeholderTextColor={c.muted}
+          keyboardType="numbers-and-punctuation" maxLength={10}
+          style={{ minHeight: 52, paddingHorizontal: 16, borderRadius: 15, backgroundColor: c.bg, color: c.text, borderWidth: 1, borderColor: c.line, fontSize: 16 }} />
+        {!!error && <T c={c} size={12} color={c.danger}>{error}</T>}
+      </Card>
+      <Action c={c} label="Continue" onPress={checkAge} />
+    </>}
+    <Note c={c}>Pilot demo: only the 18+ eligibility result is saved on this device; the date itself is discarded. This self-reported demo gate is not production age verification and does not satisfy Google Play’s required age-blocking tools.</Note>
+  </Content></Page>;
 }
 
 export function WelcomeScreen({ c, onGuest, onSignIn, onSignUp }) {
@@ -139,7 +183,7 @@ export function AuthFlow({ c, mode, back, onMode, onBegin, onComplete, onContinu
     <Action c={c} secondary label="Change email or phone number" onPress={() => onMode('signin')} />
     {!!error && <T c={c} color={c.danger}>{error}</T>}
     <Action c={c} label="Verify" onPress={() => { if (code === '482190') onComplete(); else setError('Enter the demo code 482190.'); }} />
-    <Card c={c} tint><Note c={c}>This code only signs you in. Identity verification is a separate check for restricted conversations.</Note></Card>
+    <Card c={c} tint><Note c={c}>This code only signs you in. Restricted conversations use a separate demo eligibility simulation.</Note></Card>
   </AuthModalFrame>;
   const signup = mode === 'signup';
   return <Page c={c} brand back={back}><Content>
@@ -175,28 +219,28 @@ export function VerificationFlow({ c, mode, draft, back, onMode, onVerified, onR
   const [doc, setDoc] = useState(0);
   const [captured, setCaptured] = useState(false);
   if (mode === 'verifyPrompt') return <Sheet c={c} onDismiss={onPromptCancel}>
-    <T c={c} size={21} weight="bold">Verify your age to publish</T>
-    <Note c={c}>Restricted conversations need a private ID check before they go live.</Note>
-    {['Add a photo of your ID', 'Take a quick selfie to match it', 'Checked privately, never shown publicly'].map((t, i) =>
+    <T c={c} size={21} weight="bold">Check eligibility to publish</T>
+    <Note c={c}>Adult conversations require an 18+ eligibility check. This pilot flow is simulated; it does not verify your identity or age.</Note>
+    {['Demo document selection', 'Simulated eligibility decision', 'No ID or selfie is collected'].map((t, i) =>
       <View key={t} style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}><T c={c} color={c.primary} weight="bold">{i + 1}</T><T c={c} weight="medium">{t}</T></View>)}
-    <Action c={c} label="Verify with ID" onPress={() => onMode('verifyIntro')} />
+    <Action c={c} label="View demo check" onPress={() => onMode('verifyIntro')} />
     <Action c={c} secondary label="Not now" onPress={onPromptCancel} />
   </Sheet>;
   if (mode === 'verifyIntro') return <Page c={c} brand back={back}><Content>
     <Illustration c={c} kind="id" />
-    <T c={c} size={23} weight="bold" style={{ textAlign: 'center', marginTop: 8 }}>Verify your identity</T>
-    <Note c={c}>To publish this conversation, you need to verify your identity.</Note>
+    <T c={c} size={23} weight="bold" style={{ textAlign: 'center', marginTop: 8 }}>Adult eligibility check · demo</T>
+    <Note c={c}>Only people marked as 18+ eligible can publish an Adult 18+ conversation. The check on this screen is a simulation.</Note>
     <Card c={c}><Note c={c}>Conversation classification</Note><Wrap>
       <Badge c={c} label={draft?.rating === 'Adult' ? 'Adult 18+' : 'PG'} tone="pink" />
       <Badge c={c} label={draft?.audience && draft.audience !== 'Everyone' ? draft.audience + ' only' : 'Everyone'} tone="pink" />
     </Wrap></Card>
-    <Note c={c}>Restricted conversations require a private eligibility check before they go live.</Note>
+    <Note c={c}>Production age verification and server-side enforcement are still required before store release.</Note>
     <Card c={c} tint><T c={c} weight="medium">Your identity stays private</T>
       <Note c={c}>Documents and legal names never appear on the map or in chats.</Note></Card>
     <Action c={c} label="Verify identity" onPress={() => onMode('verifyDocs')} />
     <Action c={c} secondary label="Back to draft" onPress={back} />
   </Content></Page>;
-  if (mode === 'verifyDocs') return <Page c={c} title="Choose an ID document" subtitle="Pick one valid document. We check it privately." back={back}>
+  if (mode === 'verifyDocs') return <Page c={c} title="Choose a demo document" subtitle="This selection is only part of the pilot simulation." back={back}>
     <Content>{docs.map(([label, detail], i) => <Pressable key={label} onPress={() => setDoc(i)}>
       <Card c={c} tint={doc === i} style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
         <View style={{ backgroundColor: c.soft, borderRadius: 12, padding: 10 }}><Icon name="card-outline" color={c.primary} /></View>
@@ -206,18 +250,18 @@ export function VerificationFlow({ c, mode, draft, back, onMode, onVerified, onR
     <Note c={c}>Demo only. No documents or selfies are collected.</Note>
     <Action c={c} label="Continue" onPress={() => { setCaptured(false); onMode('verifyCapture'); }} />
     </Content></Page>;
-  if (mode === 'verifyCapture') return <Page c={c} title="Capture your ID" back={back}><Content>
+  if (mode === 'verifyCapture') return <Page c={c} title="Simulated eligibility check" back={back}><Content>
     <View style={{ height: 300, borderRadius: 24, backgroundColor: '#151124', alignItems: 'center', justifyContent: 'center', gap: 12 }}>
       <Badge c={c} label="Live camera · simulation" />
       <View style={{ width: '78%', height: 125, borderWidth: 2, borderColor: '#19D3C5', borderRadius: 15, backgroundColor: '#302448', justifyContent: 'center', padding: 20, gap: 9 }}>
         {[70, 110, 85].map((w, i) => <View key={i} style={{ width: w, height: 6, borderRadius: 5, backgroundColor: '#52466D' }} />)}
       </View>
     </View>
-    <T c={c} weight="medium">Place your document inside the frame.</T>
-    <Note c={c}>This prototype simulates capture and a selfie check. No camera or ID is uploaded.</Note>
+    <T c={c} weight="medium">This is a visual mock-up only.</T>
+    <Note c={c}>No camera opens, no document or selfie is captured, and nothing is uploaded.</Note>
     {captured ? <>
-      <Action c={c} label="Simulate successful verification" onPress={onVerified} />
-      <Action c={c} secondary label="Simulate unsuccessful check" onPress={() => onMode('verifyFailed')} />
+      <Action c={c} label="Simulate eligible result" onPress={onVerified} />
+      <Action c={c} secondary label="Simulate ineligible result" onPress={() => onMode('verifyFailed')} />
       <Action c={c} secondary label="Retake" onPress={() => setCaptured(false)} />
     </> : <Action c={c} label="Capture photo · demo" onPress={() => setCaptured(true)} />}
   </Content></Page>;
@@ -225,14 +269,14 @@ export function VerificationFlow({ c, mode, draft, back, onMode, onVerified, onR
   return <Page c={c} brand back={back}><Content>
     <View style={{ alignItems: 'center', gap: 12, paddingVertical: 28 }}>
       <Icon name={failed ? 'close-circle' : 'checkmark-circle'} color={failed ? c.danger : '#19D3C5'} size={70} />
-      <T c={c} size={23} weight="bold">{failed ? "We couldn't verify this document." : 'Identity verified'}</T>
-      <Note c={c}>{failed ? 'Your draft is saved, and nothing has been published.' : 'Your draft is safe. Your details stay private.'}</Note>
+      <T c={c} size={23} weight="bold">{failed ? 'Demo eligibility check failed' : 'Demo eligibility recorded'}</T>
+      <Note c={c}>{failed ? 'Your draft is saved, and nothing has been published.' : 'This simulated result is for the pilot only. It is not an identity or age verification.'}</Note>
     </View>
     <Card c={c}>{failed ? <>
       <T c={c} weight="medium">What might have happened</T>
       <Note c={c}>The photo was blurry or cut off. The document may be expired or covered by glare.</Note>
     </> : <>
-      <SettingRow c={c} label="Verification" value="Complete" icon="checkmark" />
+      <SettingRow c={c} label="Demo eligibility" value="Complete" icon="checkmark" />
       <SettingRow c={c} label="Shown publicly" value="Numbered user" icon="person" last />
     </>}</Card>
     <Action c={c} label={failed ? 'Try again' : 'Return to conversation'} onPress={failed ? () => onMode('verifyDocs') : onReturn} />
@@ -254,7 +298,8 @@ function ProfileAvatar({ c, photo, onEditPhoto, size = 59 }) {
 }
 
 export function Profile({ c, back, person, theme, settings, onDetail, onSignIn, onSignOut, onVerify, onAdvance, photo, onEditPhoto,
-  profileVisibility = 'private', onToggleProfileVisibility }) {
+  profileVisibility = 'private', onToggleProfileVisibility, blockedUsers = [], reportHistory = [], appealHistory = [],
+  accountRestricted = false, isModerator = false, moderatorId = null }) {
   const appearance = { device: 'Follow device', light: 'Light', dark: 'Dark' }[theme];
   const group = (title, children) => <><Section c={c}>{title}</Section><Card c={c} style={{ paddingVertical: 4, gap: 0 }}>{children}</Card></>;
   return <Page c={c} title={person ? 'My profile' : 'Settings'} back={back}><Content paddingBottom={100}>
@@ -263,7 +308,7 @@ export function Profile({ c, back, person, theme, settings, onDetail, onSignIn, 
       <View style={{ flex: 1, gap: 4 }}>
         <T c={c} size={17} weight="bold">{person ? 'Komment Member' : 'Browsing as a guest'}</T>
         <Note c={c}>{person ? 'Account · anonymous' : 'Join nearby PG conversations.'}</Note>
-        {person && <Badge c={c} label={person.verified ? 'Identity verified' : 'Unverified'} tone={person.verified ? 'aqua' : 'violet'} />}
+        {person && <Badge c={c} label={person.verified ? 'Restricted-topic check · demo' : 'Restricted-topic check needed'} tone={person.verified ? 'aqua' : 'violet'} />}
       </View>
     </Card>
     <Section c={c}>About you</Section>
@@ -278,19 +323,19 @@ export function Profile({ c, back, person, theme, settings, onDetail, onSignIn, 
         <T c={c} size={13}>Numbered user</T>
       </View>
     </Card>
-    <Section c={c}>Account verification</Section>
+    <Section c={c}>Eligibility status</Section>
     <Card c={c} style={{ gap: 12 }}>
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 12 }}><T c={c} style={{ flex: 1 }}>Sign-in contact</T><T c={c} size={12} color={c.muted}>{person ? 'Private' : 'Add after sign in'}</T></View>
       <View style={{ height: 1, backgroundColor: c.line }} />
-      <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 12 }}><T c={c} style={{ flex: 1 }}>Age eligibility</T><T c={c} size={12} color={c.muted}>{person?.verified ? 'Confirmed · 18+' : 'Not confirmed'}</T></View>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 12 }}><T c={c} style={{ flex: 1 }}>Age eligibility</T><T c={c} size={12} color={c.muted}>18+ entry gate active</T></View>
       <View style={{ height: 1, backgroundColor: c.line }} />
-      <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 12 }}><T c={c} style={{ flex: 1 }}>Identity verification</T><T c={c} size={12} color={person?.verified ? c.live : c.muted}>{person?.verified ? 'Verified' : 'Not verified'}</T></View>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 12 }}><T c={c} style={{ flex: 1 }}>Restricted-topic check</T><T c={c} size={12} color={person?.verified ? c.live : c.muted}>{person?.verified ? 'Demo only' : 'Not checked'}</T></View>
     </Card>
     {person && <><T c={c} size={11} color={c.muted} weight="medium">PRIVATE ACCOUNT INFORMATION</T>
       <Note c={c}>Your group identity remains numbered. Public profile details appear only after someone opens your profile.</Note>
       {group('Account', <>
-        <SettingRow c={c} label="Identity verification" value={person.verified ? 'Verified' : 'Unverified'} icon="checkmark-circle" onPress={onVerify} />
-        <SettingRow c={c} label="Age eligibility" value={person.verified ? '18+' : 'Unverified'} icon="calendar" onPress={() => onDetail('Age eligibility')} />
+        <SettingRow c={c} label="Restricted-topic check" value={person.verified ? 'Demo only' : 'Not checked'} icon="checkmark-circle" onPress={onVerify} />
+        <SettingRow c={c} label="Age eligibility" value="18+ entry gate active" icon="calendar" onPress={() => onDetail('Age eligibility')} />
         <SettingRow c={c} label="Account details" value="Private" icon="person" onPress={() => onDetail('Account details')} last />
       </>)}</>}
     {group('Preferences', <>
@@ -299,11 +344,20 @@ export function Profile({ c, back, person, theme, settings, onDetail, onSignIn, 
       <SettingRow c={c} label="Notifications" value={settings.notifications ? 'On' : 'Off'} icon="notifications" onPress={() => onDetail('Notifications')} />
       <SettingRow c={c} label="Location permissions" value="While using" icon="location" onPress={() => onDetail('Location & privacy')} last />
     </>)}
-    {person && group('Privacy & safety', <>
-      <SettingRow c={c} label="Profile visibility" value={profileVisibility === 'public' ? 'Public' : 'Private'}
-        icon={profileVisibility === 'public' ? 'eye' : 'lock-closed'} onPress={onToggleProfileVisibility} />
-      <SettingRow c={c} label="Blocked users" icon="ban" onPress={() => onDetail('Blocked users')} />
-      <SettingRow c={c} label="Report history" value="None" icon="flag" onPress={() => onDetail('Report history')} />
+    {group('Privacy & safety', <>
+      <SettingRow c={c} label="Support" icon="help-circle-outline" onPress={() => onDetail('Support')} />
+      <SettingRow c={c} label="Account deletion" icon="trash-outline" onPress={() => onDetail('Account deletion')} />
+      {person && <SettingRow c={c} label="Profile visibility" value={profileVisibility === 'public' ? 'Public' : 'Private'}
+        icon={profileVisibility === 'public' ? 'eye' : 'lock-closed'} onPress={onToggleProfileVisibility} />}
+      <SettingRow c={c} label="Blocked users" value={blockedUsers.length ? String(blockedUsers.length) : 'None'} icon="ban" onPress={() => onDetail('Blocked users')} />
+      <SettingRow c={c} label="Report history" value={reportHistory.length ? String(reportHistory.length) : 'None'} icon="flag" onPress={() => onDetail('Report history')} />
+      <SettingRow c={c} label="Community rules" icon="document-text-outline" onPress={() => onDetail('Community rules')} />
+      <SettingRow c={c} label="Child safety standards" icon="shield-checkmark" onPress={() => onDetail('Child safety standards')} />
+      <SettingRow c={c} label="Safety contact" icon="mail" onPress={() => onDetail('Safety contact')} />
+      {accountRestricted && <SettingRow c={c} label="Appeal posting restriction" value="Action required" icon="document-text" onPress={() => onDetail('Appeal posting restriction')} />}
+      <SettingRow c={c} label="Appeal history" value={appealHistory.length ? String(appealHistory.length) : 'None'} icon="receipt" onPress={() => onDetail('Appeal history')} />
+      <SettingRow c={c} label="Moderator access" value={isModerator ? (moderatorId ? 'Active' : 'Demo mode') : 'Staff only'} icon="shield-checkmark" onPress={() => onDetail('Moderator access')} />
+      {isModerator && <SettingRow c={c} label="Moderation queue" value="Pilot tools" icon="shield-checkmark" onPress={() => onDetail('Moderation queue')} />}
       <SettingRow c={c} label="Privacy information" icon="lock-closed" onPress={() => onDetail('Privacy information')} last />
     </>)}
     {person ? <Action c={c} secondary label="Sign out" onPress={onSignOut} /> : <Action c={c} label="Sign in or create account" onPress={onSignIn} />}
@@ -321,8 +375,8 @@ export function WebProfilePane({ c, person, onBack, onSignIn, onVerify, onSignOu
   const identityRows = [
     ['Display name', person?.label || 'Guest', 'Shown on your profile'],
     ['Sign-in contact', person ? 'Managed during sign in' : 'Not linked', 'Never shown in conversations'],
-    ['Age eligibility', person ? (verified ? 'Confirmed · 18+' : 'Needs confirmation') : 'Confirm when you create an account', 'Your full birth date is not shown'],
-    ['Identity verification', person ? (verified ? 'Verified' : 'Not verified') : 'Available after sign in', 'Verification status only is shown'],
+    ['Age eligibility', '18+ entry gate active', 'Your birth date is discarded after the local check'],
+    ['Restricted-topic check', person ? (verified ? 'Demo only' : 'Not checked') : 'Not available for guests', 'This prototype does not verify identity or age'],
   ];
   return <Page c={c} header={<View style={{ minHeight: 68, paddingHorizontal: 24, flexDirection: 'row', alignItems: 'center', gap: 14, borderBottomWidth: 1, borderBottomColor: c.line }}>
     <Pressable accessibilityRole="button" accessibilityLabel="Back to settings" onPress={onBack} style={{ width: 30, height: 40, alignItems: 'center', justifyContent: 'center' }}>
@@ -338,7 +392,7 @@ export function WebProfilePane({ c, person, onBack, onSignIn, onVerify, onSignOu
           <T c={c} size={22} weight="bold">{person?.label || 'Guest profile'}</T>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 3 }}>
             <T c={c} size={13} color={c.muted}>{person ? 'Komment account' : 'Browsing as a guest'}</T>
-            {person && <Badge c={c} label={verified ? 'Verified' : 'Verification needed'} tone={verified ? 'aqua' : 'violet'} />}
+            {person && <Badge c={c} label={verified ? 'Restricted-topic check · demo' : 'Restricted-topic check needed'} tone={verified ? 'aqua' : 'violet'} />}
           </View>
         </Card>
 
@@ -364,7 +418,7 @@ export function WebProfilePane({ c, person, onBack, onSignIn, onVerify, onSignOu
             {identityRows.map(([label, value, help], index) => <View key={label} style={{ minHeight: 66, flexDirection: 'row', alignItems: 'center', gap: 12,
               borderBottomWidth: index === identityRows.length - 1 ? 0 : 1, borderBottomColor: c.line }}>
               <View style={{ flex: 1, gap: 2 }}><T c={c} weight="medium">{label}</T><T c={c} size={11} color={c.muted}>{help}</T></View>
-              <T c={c} size={12} color={label === 'Identity verification' && verified ? c.live : c.muted} style={{ maxWidth: '48%', textAlign: 'right' }}>{value}</T>
+              <T c={c} size={12} color={label === 'Restricted-topic check' && verified ? c.live : c.muted} style={{ maxWidth: '48%', textAlign: 'right' }}>{value}</T>
             </View>)}
           </Card>
         </View>
@@ -378,8 +432,41 @@ export function WebProfilePane({ c, person, onBack, onSignIn, onVerify, onSignOu
   </Page>;
 }
 
-export function SettingsDetail({ c, detail, back, theme, setTheme, settings, setSettings, onReset }) {
+export function SettingsDetail({ c, detail, back, theme, setTheme, settings, setSettings, onReset,
+  blockedUsers = [], reportHistory = [], appealHistory = [], moderationQueue = [], isModerator = false, moderatorId = null,
+  accountRestricted = false, safetyContact = '', childSafetyContact = '', safetyContactIsDemo = false, childSafetyContactIsDemo = false,
+  accountDeletionContact = '', accountDeletionContactIsDemo = false, hasAccount = false,
+  privacyContact = '', privacyContactIsDemo = false,
+  onNavigate, onOpenPublicDeletion, onOpenPrivacy, onDeleteAccount, onUnblockUser, onReviewReport, onReviewAppeal, onSubmitAppeal, onModeratorSignIn, onModeratorSignOut }) {
+  const [appealDetails, setAppealDetails] = useState('');
+  const [staffIdInput, setStaffIdInput] = useState('');
+  const [staffTokenInput, setStaffTokenInput] = useState('');
+  const [staffAccessError, setStaffAccessError] = useState('');
   const update = patch => setSettings(old => ({ ...old, ...patch }));
+  const labelFor = id => {
+    const index = PEOPLE.findIndex(person => person.id === id);
+    return index >= 0 ? `User ${index + 1}` : 'Guest account';
+  };
+  const reportLabel = report => report.targetType === 'message' ? `Message · ${labelFor(report.targetAuthor)}`
+    : report.targetType === 'conversation' ? report.conversationTitle || 'Conversation' : labelFor(report.targetId);
+  const reasonLabel = reason => String(reason || 'other').replace(/-/g, ' ');
+  const reviewerLabel = id => moderationPolicy.DEMO_REVIEWERS.find(reviewer => reviewer.id === (id === 'a' ? moderationPolicy.DEMO_REVIEWERS[0].id : id))?.name || id || 'Not assigned';
+  const scheduleNote = item => {
+    const fallbackHours = item.queueType === 'appeal' ? moderationPolicy.DEMO_RESPONSE_TARGETS.appealHours : moderationPolicy.reportTargetHours(item.reason);
+    const hours = item.responseTargetHours || fallbackHours;
+    const dueAt = item.reviewDueAt || item.createdAt + hours * moderationPolicy.HOUR_MS;
+    const target = `Demo target: initial review within ${hours} hour${hours === 1 ? '' : 's'}`;
+    const targetMet = typeof item.reviewTargetMet === 'boolean' ? item.reviewTargetMet : Number(item.reviewedAt) <= dueAt;
+    const state = item.reviewedAt
+      ? (targetMet ? 'target met' : 'target missed')
+      : (Date.now() > dueAt ? 'target passed' : `due by ${new Date(dueAt).toLocaleString()}`);
+    const assignee = reviewerLabel(item.assignedReviewerId || moderationPolicy.DEMO_REVIEWERS[0].id);
+    const backup = reviewerLabel(item.backupReviewerId || moderationPolicy.DEMO_REVIEWERS[1].id);
+    const responseTime = item.reviewedAt
+      ? ` · actual response ${moderationPolicy.formatResponseDuration(item.reviewedAt - item.createdAt)}` : '';
+    return `${target} · assigned ${assignee} · backup ${backup} · ${state}${responseTime}`;
+  };
+  const reviewerStats = moderationPolicy.reviewerMetrics(moderationQueue);
   return <Page c={c} title={detail} back={back}><Content>
     {detail === 'Appearance' ? <>
       <Note c={c}>Choose how komment looks on the map and in chats.</Note>
@@ -402,12 +489,254 @@ export function SettingsDetail({ c, detail, back, theme, setTheme, settings, set
         <Wrap>{[.25, .65, 1].map(v => <Chip key={v} c={c} label={Math.round(v * 100) + '%'} active={settings.volume === v} onPress={() => update({ volume: v })} />)}</Wrap>
         <Note c={c}>Only one preview plays at a time.</Note></Card>
     </> : detail === 'Location & privacy' ? <>
-      <Card c={c}><T c={c} weight="medium">Location permission</T><Note c={c}>Manage location access in Android settings.</Note>
-        <Action c={c} secondary label="Open device settings" onPress={() => Linking.openSettings()} /></Card>
-      <Card c={c} tint><T c={c} weight="medium">Nearby discovery</T><Note c={c}>Shows conversations within 1 km using internet connectivity. The planned Bluetooth mode will use an approximate 10 m proximity.</Note></Card>
+      <Card c={c}><T c={c} weight="medium">Location permission</T>
+        <Note c={c}>Location helps you find nearby conversations and choose a location when creating one.</Note>
+        <Note c={c}>Komment sends current coordinates only for conversation creation and join/access checks. A join request includes your coordinates and simulated age for the conversation admin to review. Map providers receive map requests and may receive viewport coordinates.</Note>
+        {Platform.OS === 'web' ? <Note c={c}>To change access, open your browser’s site settings for Komment.</Note> :
+          <Action c={c} secondary label="Open device settings" onPress={() => Linking.openSettings()} />}</Card>
+      <Card c={c} tint><T c={c} weight="medium">Nearby discovery</T><Note c={c}>Online discovery uses a 1 km radius. Bluetooth discovery is planned for a future release.</Note></Card>
+    </> : detail === 'Support' ? <>
+      <Card c={c}><T c={c} weight="medium">Get support</T>
+        <Note c={c}>For a message or participant concern, use Report message from the message menu or Report user from their profile. Reports go to the pilot moderation queue.</Note>
+        {safetyContactIsDemo ? <Note c={c}>Demo support address: {safetyContact}. This address is not monitored; use in-app reports for pilot safety concerns.</Note> : safetyContact ? <Action c={c} label="Email support" icon="mail" onPress={async () => {
+          try { await Linking.openURL(`mailto:${safetyContact}`); } catch {}
+        }} /> : <Note c={c}>The support email has not been configured.</Note>}
+        <Note c={c}>{childSafetyContactIsDemo ? 'Child safety demo contact' : 'Child safety contact'}: {childSafetyContact}{childSafetyContactIsDemo ? ' · not monitored' : ''}</Note>
+        <Action c={c} secondary label="Safety contacts" onPress={() => onNavigate?.('Safety contact')} />
+        <Action c={c} secondary label="Child safety standards" onPress={() => onNavigate?.('Child safety standards')} />
+        <Action c={c} secondary label="Privacy information and policy" icon="lock-closed" onPress={() => onNavigate?.('Privacy information')} />
+        <Action c={c} secondary label="Account deletion" icon="trash-outline" onPress={() => onNavigate?.('Account deletion')} />
+      </Card>
+      <Card c={c}><T c={c} weight="medium">Appeals</T>
+        <Note c={c}>If posting is restricted, explain why you believe the decision should be reviewed. Posting stays restricted while the appeal is open.</Note>
+        <Action c={c} label="Appeal a posting restriction" onPress={() => onNavigate?.('Appeal posting restriction')} />
+        <Action c={c} secondary label="View appeal history" onPress={() => onNavigate?.('Appeal history')} />
+      </Card>
+    </> : detail === 'Account deletion' ? <>
+      <Card c={c}><T c={c} weight="medium">{hasAccount ? 'Delete your account' : 'Delete guest data'}</T>
+        <>
+          <Note c={c}>{hasAccount
+            ? 'Deleting this signed-in pilot account immediately removes its profile and profile photo, group messages and membership, private conversations, join requests, reactions, blocks, read markers, and account-linked report or appeal records from active app state. This cannot be undone.'
+            : 'Deleting guest data removes this guest session’s messages, memberships, private conversations, join requests, reactions, blocks, read markers, and linked app records from active app state. A fresh guest session starts afterward.'}</Note>
+          <Note c={c}>The pilot removes account-linked report and appeal records from active app state. No legal-retention exception, external-request processing window, or backup-expiry schedule is configured; decide and publish those before launch.</Note>
+          <Action c={c} label={hasAccount ? 'Delete this account' : 'Delete guest data'} icon="trash-outline" onPress={onDeleteAccount} />
+        </>
+      </Card>
+      <Card c={c}><T c={c} weight="medium">Can’t access the account?</T>
+        <Note c={c}>Request account deletion through the public page. Account ownership must be verified before a request is processed.</Note>
+        {accountDeletionContactIsDemo ? <Note c={c}>Demo deletion contact: {accountDeletionContact}. This address is not monitored and must be replaced before launch.</Note> : accountDeletionContact ? <Note c={c}>Account-deletion contact: {accountDeletionContact}</Note> : <Note c={c}>The account-deletion contact has not been configured.</Note>}
+        <Action c={c} label="Open public deletion request page" icon="open-outline" onPress={onOpenPublicDeletion} />
+      </Card>
+    </> : detail === 'Community rules' ? <>
+      <Card c={c}><T c={c} weight="medium">Community rules · version 2027-01-02-v2</T>
+      <Note c={c}>Do not harass or threaten people, encourage self-harm or targeted violence, promote sexual exploitation or non-consensual intimate content, impersonate others, expose someone’s private information or location, or spam. Child sexual abuse and exploitation (CSAE), including child sexual abuse material (CSAM), is prohibited.</Note>
+        <Note c={c}>Use Report for harmful content. Use Block to stop private contact and hide that person’s group posts for your account.</Note>
+        <Note c={c}>The text filter checks conversation titles, messages, DM requests, and captions for child-safety terms, direct threats and self-harm encouragement, targeted calls for violence, sexual exploitation, obvious spam, and public contact details. It can miss harmful text and may block some harmless text.</Note>
+        <T c={c} weight="medium">Image and voice screening · Demo placeholder</T>
+        <Note c={c}>Image and voice sharing remains available during the pilot, but this demo does not automatically scan media before it is shared. Use Report on a message or profile to send a concern to the pilot moderation queue. Automated media screening and its server-side credentials are deferred until after the pilot launch.</Note>
+      </Card>
+    </> : detail === 'Child safety standards' ? <>
+      <Card c={c}><T c={c} weight="medium">Child safety standards</T>
+        <Note c={c}>Komment prohibits child sexual abuse and exploitation (CSAE), including child sexual abuse material (CSAM), grooming, sexual solicitation or extortion, trafficking, and any content or conduct that sexually exploits, abuses, or endangers a child.</Note>
+        <Note c={c}>Do not create, upload, request, share, or facilitate this content or conduct. Suspected abuse material must not be copied or forwarded through the app.</Note>
+        <T c={c} weight="medium">How to report</T>
+        <Note c={c}>Use Report on the relevant message or profile and choose Child safety. These reports are marked urgent and placed first in the pilot moderator queue. Demo response target: initial review within {moderationPolicy.DEMO_RESPONSE_TARGETS.childSafetyReportHours} hour. This is a placeholder, not a live response promise. The pilot queue is manually reviewed and is not continuously staffed.</Note>
+        <Note c={c}>When a report is confirmed, moderators may remove content and restrict accounts. Confirmed CSAM must be escalated through the applicable legal reporting process. This pilot does not provide emergency response; contact local emergency services if someone is in immediate danger.</Note>
+        <T c={c} weight="medium">Demo representatives</T>
+        {moderationPolicy.DEMO_REVIEWERS.map(reviewer => <Note key={reviewer.id} c={c}>{reviewer.name} · {reviewer.role}</Note>)}
+        <Note c={c}>Other reports: demo target within {moderationPolicy.DEMO_RESPONSE_TARGETS.otherReportHours} hours. Appeals: demo target within {moderationPolicy.DEMO_RESPONSE_TARGETS.appealHours} hours. These targets are dummy values and are not service commitments.</Note>
+        {childSafetyContactIsDemo ? <Note c={c}>Demo child-safety contact: {childSafetyContact}. This address is not monitored. Replace it with the designated real contact before store submission.</Note> : childSafetyContact ? <>
+          <T c={c} weight="medium">Child safety point of contact</T><T c={c} color={c.primary}>{childSafetyContact}</T>
+          <Action c={c} label="Email child safety contact" icon="mail" onPress={async () => {
+            try { await Linking.openURL(`mailto:${childSafetyContact}`); } catch {}
+          }} />
+        </> : <Note c={c}>A real child safety point of contact has not been configured. This is a release blocker; configure EXPO_PUBLIC_CHILD_SAFETY_CONTACT before publishing these standards or submitting the app.</Note>}
+        {Platform.OS === 'web' && <Action c={c} secondary label="Open public standards page" onPress={async () => {
+          try { await Linking.openURL(`${window.location.origin}/child-safety`); } catch {}
+        }} />}
+      </Card>
+    </> : detail === 'Safety contact' ? <>
+      {[
+        { label: 'Safety support', contact: safetyContact, variable: 'EXPO_PUBLIC_SAFETY_CONTACT', isDemo: safetyContactIsDemo },
+        { label: 'Child safety contact', contact: childSafetyContact, variable: 'EXPO_PUBLIC_CHILD_SAFETY_CONTACT', isDemo: childSafetyContactIsDemo },
+      ].map(({ label, contact, variable, isDemo }) =>
+        <Card key={label} c={c}><T c={c} weight="medium">{label}{isDemo ? ' · demo' : ''}</T>
+          {contact && isDemo ? <>
+            <Note c={c}>Demo address: {contact}. This address is not monitored and cannot receive real safety reports.</Note>
+          </> : contact ? <>
+            <Note c={c}>Use this contact to raise a safety concern or follow up on a report.</Note>
+            <T c={c} color={c.primary}>{contact}</T>
+            <Action c={c} label={`Email ${label.toLowerCase()}`} onPress={async () => {
+              try { await Linking.openURL(`mailto:${contact}`); } catch {}
+            }} />
+          </> : <Note c={c}>{label} has not been configured for this prototype. Set {variable} before sharing this build or submitting it to a store.</Note>}
+        </Card>)}
+    </> : detail === 'Moderator access' ? <>
+      {isModerator && moderatorId ? <Card c={c}>
+        <T c={c} weight="medium">Staff session active</T>
+        <Note c={c}>Signed in as {moderatorId}. Review actions are attributed to this staff ID in the report record.</Note>
+        <Action c={c} secondary label="Sign out of staff access" onPress={() => {
+          onModeratorSignOut?.(); setStaffTokenInput(''); setStaffAccessError('');
+        }} />
+      </Card> : isModerator ? <Card c={c}>
+        <T c={c} weight="medium">Demo moderator active</T>
+        <Note c={c}>This pilot moderator identity is for testing only. Secure staff access must be configured before launch.</Note>
+      </Card> : <Card c={c}>
+        <T c={c} weight="medium">Staff-only access</T>
+        <Note c={c}>Enter the individual staff ID and token configured in the server-only KOMMENT_MODERATOR_TOKENS setting. The token stays in memory for this session and is not saved on this device.</Note>
+        {moderationPolicy.DEMO_REVIEWERS.map(reviewer => <Note key={reviewer.id} c={c}>{reviewer.name} · {reviewer.role} · staff ID {reviewer.id}</Note>)}
+        <Note c={c}>Dummy review targets: child safety {moderationPolicy.DEMO_RESPONSE_TARGETS.childSafetyReportHours} hour, other reports {moderationPolicy.DEMO_RESPONSE_TARGETS.otherReportHours} hours, appeals {moderationPolicy.DEMO_RESPONSE_TARGETS.appealHours} hours.</Note>
+        <TextInput value={staffIdInput} onChangeText={setStaffIdInput} autoCapitalize="none" autoCorrect={false}
+          placeholder="Staff ID" placeholderTextColor={c.muted} accessibilityLabel="Moderator staff ID"
+          style={{ borderWidth: 1, borderColor: c.line, borderRadius: 14, backgroundColor: c.bg, color: c.text,
+            paddingHorizontal: 14, paddingVertical: 12, fontFamily: 'Poppins_400Regular' }} />
+        <TextInput value={staffTokenInput} onChangeText={setStaffTokenInput} autoCapitalize="none" autoCorrect={false}
+          secureTextEntry placeholder="Staff access token" placeholderTextColor={c.muted} accessibilityLabel="Moderator access token"
+          style={{ borderWidth: 1, borderColor: c.line, borderRadius: 14, backgroundColor: c.bg, color: c.text,
+            paddingHorizontal: 14, paddingVertical: 12, fontFamily: 'Poppins_400Regular' }} />
+        {!!staffAccessError && <Note c={c}>{staffAccessError}</Note>}
+        <Action c={c} label="Verify staff access" onPress={async () => {
+          setStaffAccessError('');
+          const result = await onModeratorSignIn?.(staffIdInput.trim(), staffTokenInput);
+          if (result?.ok) { setStaffIdInput(''); setStaffTokenInput(''); }
+          else setStaffAccessError(result?.error || 'Staff access could not be verified.');
+        }} />
+      </Card>}
+      <Note c={c}>Before launch, set KOMMENT_MODERATION_MODE=secure and configure an individual high-entropy token for every authorized reviewer. The current demo moderator remains available only for pilot testing.</Note>
+    </> : detail === 'Appeal posting restriction' ? <>
+      <Card c={c}><T c={c} weight="medium">{accountRestricted ? 'Posting is restricted' : 'No active posting restriction'}</T>
+        <Note c={c}>{accountRestricted
+          ? 'You can still read conversations and contact the safety team. A moderator will review an appeal; posting stays restricted while it is open.'
+          : 'A moderator has restored posting access or cleared the restriction.'}</Note>
+      </Card>
+      {accountRestricted && appealHistory.some(item => item.status === 'open') ? <Card c={c}>
+        <T c={c} weight="medium">Appeal pending</T><Note c={c}>Your appeal is waiting for moderator review.</Note>
+      </Card> : accountRestricted ? <Card c={c}>
+        <T c={c} weight="medium">Explain why this restriction should be reviewed</T>
+        <TextInput value={appealDetails} onChangeText={setAppealDetails} multiline maxLength={500}
+          placeholder="Describe the context for the moderator…" placeholderTextColor={c.muted}
+          accessibilityLabel="Appeal details"
+          style={{ minHeight: 120, borderRadius: 14, borderWidth: 1, borderColor: c.line, backgroundColor: c.bg,
+            color: c.text, padding: 14, textAlignVertical: 'top', fontFamily: 'Poppins_400Regular', fontSize: 14 }} />
+        <Note c={c}>Use at least 10 characters. Keep private information out of the appeal.</Note>
+        <Action c={c} label="Submit appeal" onPress={async () => {
+          const submitted = await onSubmitAppeal?.(appealDetails);
+          if (submitted) setAppealDetails('');
+        }} />
+      </Card> : null}
+    </> : detail === 'Appeal history' ? <>
+      <Note c={c}>Appeals and their review outcomes are private to your account and the moderation team.</Note>
+      {appealHistory.slice().reverse().map(appeal => <Card key={appeal.id} c={c}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <T c={c} weight="medium" style={{ flex: 1 }}>Posting restriction appeal</T>
+          <Badge c={c} label={appeal.status || 'open'} tone={appeal.status === 'open' ? 'pink' : 'aqua'} />
+        </View>
+        <Note c={c}>Submitted {new Date(appeal.createdAt).toLocaleString()}</Note>
+        <Note c={c}>{scheduleNote({ ...appeal, queueType: 'appeal' })}</Note>
+        <Note c={c}>{appeal.details}</Note>
+        {appeal.reviewedAt && <Note c={c}>Reviewed by {reviewerLabel(appeal.reviewedBy)} · {new Date(appeal.reviewedAt).toLocaleString()}</Note>}
+        {!!appeal.actions?.length && appeal.actions.map((action, index) => <Note key={`${appeal.id}-action-${index}`} c={c}>
+          {reasonLabel(action.outcome)}{action.createdAt ? ` · ${new Date(action.createdAt).toLocaleString()}` : ''}
+        </Note>)}
+      </Card>)}
+      {!appealHistory.length && <Card c={c}><T c={c} weight="medium">No appeals yet</T><Note c={c}>If posting is restricted, you can submit an appeal from this page.</Note></Card>}
+    </> : detail === 'Privacy information' ? <>
+      <Card c={c}><T c={c} weight="medium">Pilot privacy notice</T>
+        <Note c={c}>This prototype stores demo account or guest IDs, profile visibility and optional profile photos, conversation topics and locations, messages, replies, reactions, images, voice notes, join requests, blocks, read markers, reports, and appeals. Reports include the selected reason, details, and limited message or conversation context.</Note>
+        <Note c={c}>The current location is sent to the service only for conversation creation and join/access checks. A join request stores the requester's coordinates and simulated age so the admin can review eligibility. The conversation's selected location is shared with people who can see that conversation.</Note>
+        <Note c={c}>Group content is visible to conversation participants; accepted private chats are visible to the two participants. Reports are visible to the pilot moderation process and authorized reviewers. Netlify hosts the app/API and Supabase stores the shared pilot state and uploaded media. Map providers receive map requests and may receive viewport coordinates and technical connection data.</Note>
+        <Note c={c}>Use sample details in the demo sign-in form. Its email/phone and password fields are not sent to or stored by this prototype. The 18+ entry check is self-reported and local; the entered date is discarded and only the result is stored. Restricted-topic eligibility is simulated. Do not upload real personal or sensitive content.</Note>
+        <Note c={c}>Location and microphone access are user-initiated. Voice notes and images are uploaded only when you choose to send them, and this pilot does not automatically screen those media files.</Note>
+        <Note c={c}>The pilot has no fixed retention or backup-expiry schedule. Deleting an account or guest data removes linked records from active app state; offline caches on other devices may remain until they sync. Media screening is not automatic. The hosted demo token is shared client configuration, not production authentication.</Note>
+        {privacyContactIsDemo ? <Note c={c}>Demo privacy contact: {privacyContact}. This address is not monitored and must be replaced before launch.</Note> : <Note c={c}>Privacy contact: {privacyContact}</Note>}
+        <Action c={c} label="Open public privacy policy" icon="open-outline" onPress={onOpenPrivacy} />
+      </Card>
+    </> : detail === 'Blocked users' ? <>
+      <Note c={c}>Blocked accounts cannot send you private requests or messages. Their group posts appear as “Message hidden” for you.</Note>
+      {blockedUsers.length ? blockedUsers.map(id => <Card key={id} c={c} style={{ flexDirection: 'row', alignItems: 'center' }}>
+        <View style={{ flex: 1 }}><T c={c} weight="medium">{labelFor(id)}</T><Note c={c}>Blocked account</Note></View>
+        <Action c={c} secondary label="Unblock" onPress={() => onUnblockUser?.(id)} />
+      </Card>) : <Card c={c}><T c={c} weight="medium">No blocked accounts</T><Note c={c}>Accounts you block will appear here.</Note></Card>}
+    </> : detail === 'Report history' ? <>
+      <Note c={c}>Reports are private to you and the moderation team.</Note>
+      {reportHistory.slice().reverse().map(report => <Card key={report.id} c={c}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><T c={c} weight="medium" style={{ flex: 1 }}>{reportLabel(report)}</T>
+          <Badge c={c} label={report.status || 'open'} tone={report.status === 'open' ? 'pink' : 'aqua'} /></View>
+        <Note c={c}>{reasonLabel(report.reason)} · {new Date(report.createdAt).toLocaleString()}</Note>
+        <Note c={c}>{scheduleNote(report)}</Note>
+        {!!report.targetPreview && <Note c={c}>Context: {report.targetPreview}</Note>}
+        {!!report.details && <Note c={c}>{report.details}</Note>}
+        {!!report.actions?.length && report.actions.map((action, index) => <Note key={`${report.id}-action-${index}`} c={c}>
+          {reasonLabel(action.outcome)}{action.reviewedBy ? ` · reviewed by ${action.reviewedBy}` : ''}{action.createdAt ? ` · ${new Date(action.createdAt).toLocaleString()}` : ''}
+        </Note>)}
+      </Card>)}
+      {!reportHistory.length && <Card c={c}><T c={c} weight="medium">No reports yet</T><Note c={c}>Reports you submit will appear here with their review status.</Note></Card>}
+    </> : detail === 'Moderation queue' && isModerator ? <>
+      <Note c={c}>Demo staffing and timing dashboard. Every response target below is a dummy pilot value, not a staffed service commitment.</Note>
+      <Card c={c}>
+        <T c={c} weight="medium">Reviewer activity</T>
+        {reviewerStats.map(reviewer => <View key={reviewer.id} style={{ paddingVertical: 8, borderBottomWidth: 1, borderColor: c.line }}>
+          <T c={c} weight="medium">{reviewer.name} · {reviewer.role}</T>
+          <Note c={c}>Open assigned: {reviewer.assignedOpenCount} · reviewed: {reviewer.reviewedCount}</Note>
+          <Note c={c}>Average response: {moderationPolicy.formatResponseDuration(reviewer.averageResponseMs)} · demo targets met: {reviewer.responseTargetMetCount} · missed: {reviewer.responseTargetMissedCount}</Note>
+        </View>)}
+        <Note c={c}>Primary and backup representatives are demo identities. Replace both identities, access credentials, coverage, targets, and escalation ownership before launch.</Note>
+      </Card>
+      <Note c={c}>Open items need review. Resolved items remain here with their action history.</Note>
+      {moderationQueue.slice().sort((left, right) => {
+        const urgent = item => item.queueType !== 'appeal' && item.reason === 'child-safety' && item.status === 'open' ? 0 : 1;
+        return urgent(left) - urgent(right) || Number(left.createdAt || 0) - Number(right.createdAt || 0);
+      }).map(item => item.queueType === 'appeal' ? <Card key={item.id} c={c}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <T c={c} weight="bold" style={{ flex: 1 }}>Posting restriction appeal · {labelFor(item.actor)}</T>
+          <Badge c={c} label={item.status || 'open'} tone={item.status === 'open' ? 'pink' : 'aqua'} />
+        </View>
+        <Note c={c}>Submitted {new Date(item.createdAt).toLocaleString()}</Note>
+        <Note c={c}>{scheduleNote(item)}</Note>
+        <Note c={c}>{item.details}</Note>
+        {!!item.actions?.length && item.actions.map((action, index) => <Note key={`${item.id}-action-${index}`} c={c}>
+          {reasonLabel(action.outcome)}{action.reviewedBy ? ` · reviewed by ${action.reviewedBy}` : ''}{action.createdAt ? ` · ${new Date(action.createdAt).toLocaleString()}` : ''}
+        </Note>)}
+        {item.reviewedAt && <Note c={c}>Reviewed by {reviewerLabel(item.reviewedBy)} · {new Date(item.reviewedAt).toLocaleString()}</Note>}
+        {item.status === 'open' && <View style={{ gap: 7, marginTop: 4 }}>
+          <Action c={c} secondary label="Uphold restriction" onPress={() => onReviewAppeal?.(item.id, 'uphold')} />
+          <Action c={c} label="Restore posting access" onPress={() => onReviewAppeal?.(item.id, 'restore')} />
+        </View>}
+      </Card> : <Card key={item.id} c={c}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <T c={c} weight="bold" style={{ flex: 1 }}>{reportLabel(item)}</T>
+          {item.reason === 'child-safety' && item.status === 'open' && <Badge c={c} label="Urgent" tone="pink" />}
+          <Badge c={c} label={item.status || 'open'} tone={item.status === 'open' ? 'pink' : 'aqua'} />
+        </View>
+        {item.reason === 'child-safety' && item.status === 'open' && <Note c={c}>Priority child-safety review · do not download or forward suspected abuse material.</Note>}
+        <Note c={c}>{reasonLabel(item.reason)} · reported {new Date(item.createdAt).toLocaleString()}</Note>
+        <Note c={c}>{scheduleNote(item)}</Note>
+        {!!item.targetPreview && <Note c={c}>Reported content: {item.targetPreview}</Note>}
+        {!!item.details && <Note c={c}>{item.details}</Note>}
+        {!!item.actions?.length && item.actions.map((action, index) => <Note key={`${item.id}-action-${index}`} c={c}>
+          {reasonLabel(action.outcome)}{action.reviewedBy ? ` · reviewed by ${action.reviewedBy}` : ''}{action.createdAt ? ` · ${new Date(action.createdAt).toLocaleString()}` : ''}
+        </Note>)}
+        {item.reviewedAt && <Note c={c}>Reviewed by {reviewerLabel(item.reviewedBy)} · {new Date(item.reviewedAt).toLocaleString()}</Note>}
+        {item.status === 'open' && <View style={{ gap: 7, marginTop: 4 }}>
+          <Action c={c} secondary label="Dismiss report" onPress={() => onReviewReport?.(item.id, 'dismiss')} />
+          {(item.targetType === 'message' || item.targetType === 'conversation') &&
+            <Action c={c} secondary label="Remove reported content" onPress={() => onReviewReport?.(item.id, 'remove-content')} />}
+          {item.targetType !== 'conversation' && <Action c={c} label="Restrict reported account" onPress={() => onReviewReport?.(item.id, 'restrict-user')} />}
+        </View>}
+      </Card>)}
+      {!moderationQueue.length && <Card c={c}><T c={c} weight="medium">Queue is clear</T><Note c={c}>New reports will appear here for review.</Note></Card>}
     </> : detail === 'Notifications' ? <Card c={c}><Toggle c={c} label="Demo notification preference" value={settings.notifications} onChange={notifications => update({ notifications })} />
       <Note c={c}>This local prototype does not send push notifications.</Note></Card> :
+      detail === 'Restricted-topic check' ? <Card c={c}>
+        <T c={c} weight="medium">Restricted conversation eligibility · demo</T>
+        <Note c={c}>This pilot can simulate an eligible or ineligible result for topics with extra restrictions. It does not check an identity document, date of birth, or selfie.</Note>
+        <Note c={c}>Production eligibility checks must be secure, server-enforced, and consistent with the final store audience and age-rating declarations.</Note>
+      </Card> : detail === 'Age eligibility' ? <Card c={c}>
+        <T c={c} weight="medium">Adult pilot · 18+</T>
+        <Note c={c}>The app asks for a date of birth on this device, checks whether the person is 18 or older, then discards the date. Only the eligibility result is saved locally.</Note>
+        <Note c={c}>This is a self-reported pilot screen, not production age assurance. Google Play’s age-restricted functionality tools and server-enforced access controls still need to be integrated before release.</Note>
+      </Card> :
       detail === 'Reset location' ? <Card c={c}><Note c={c}>Return to the simulated UNILAG location.</Note><Action c={c} label="Reset demo location" onPress={onReset} /></Card> :
-        <Card c={c}><T c={c} weight="medium">{detail}</T><Note c={c}>This prototype keeps account details private and stores no real identity documents or reports.</Note></Card>}
+        <Card c={c}><T c={c} weight="medium">{detail}</T><Note c={c}>This prototype stores demo account and report data in shared demo state. It does not collect real identity documents.</Note></Card>}
   </Content></Page>;
 }

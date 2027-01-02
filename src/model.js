@@ -34,7 +34,7 @@ function classify(topic, tags = [], audience = 'Everyone') {
 }
 
 function eligible(person, topic) {
-  if (topic.rating === 'Adult' && (!person || !person.verified || person.age < 18)) return false;
+  if (topic.rating === 'Adult' && (!person || !person.verified || !Number.isFinite(person.age) || person.age < 18)) return false;
   if (topic.audience !== 'Everyone' && (!person || !person.verified || person.audience !== topic.audience)) return false;
   return true;
 }

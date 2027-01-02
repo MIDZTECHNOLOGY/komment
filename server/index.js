@@ -2,7 +2,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const { timingSafeEqual } = require('node:crypto');
-const { initialState, advanceState, applyAction } = require('../src/onlineState');
+const { initialState, advanceState, applyAction, RULES_VERSION, DEMO_MODERATORS } = require('../src/onlineState');
 const { seed } = require('../src/model');
 const { isVoiceId } = require('../src/voiceFormats');
 const { isImageId } = require('../src/imageFormats');
@@ -17,8 +17,9 @@ function createSyncServer({ dataFile = path.join(__dirname, 'data', 'state.json'
   const hasPersistedState = fs.existsSync(dataFile);
   const loadedState = hasPersistedState ? JSON.parse(fs.readFileSync(dataFile, 'utf8')) : null;
   let state = loadedState || initialState();
-  if (!state.profiles || !state.readPositions) state = { ...state,
-    profiles: state.profiles || {}, readPositions: state.readPositions || {} };
+  state = { ...state, profiles: state.profiles || {}, readPositions: state.readPositions || {},
+    ruleAcceptances: state.ruleAcceptances || {}, blocks: state.blocks || {}, reports: state.reports || [], appeals: state.appeals || [],
+    restrictedUsers: state.restrictedUsers || {} };
   // Rename the persisted boundary test without dropping any saved messages or membership.
   state = migrateLegacyBoundaryTopic(state);
   state = ensureHotGistConversation(state);
@@ -110,7 +111,7 @@ function createSyncServer({ dataFile = path.join(__dirname, 'data', 'state.json'
   });
 }
 
-function stateForActor(state, actor) {
+function stateForActor(state, actor, { moderatorId = null, allowDemoModerator = true } = {}) {
   const visibleProfileIds = new Set([actor]);
   for (const [id, profile] of Object.entries(state.profiles || {}))
     if (profile.visibility === 'public') visibleProfileIds.add(id);
@@ -122,28 +123,44 @@ function stateForActor(state, actor) {
   const profiles = Object.fromEntries([...visibleProfileIds]
     .map(id => [id, state.profiles?.[id] || { visibility: 'private' }]));
   const readPositions = Object.fromEntries(Object.entries(state.readPositions || {}).filter(([key]) => key.startsWith(actor + ':')));
-  return { ...state, profiles, readPositions, capabilities: { replyTo: true, mentions: true, reactions: true }, topics: state.topics.filter(topic => topic.kind !== 'dm' ||
-    topic.requester === actor || topic.recipient === actor || topic.members?.includes(actor)) };
+  const isModerator = Boolean(moderatorId) || (allowDemoModerator && DEMO_MODERATORS.includes(actor));
+  const reportHistory = (state.reports || []).filter(report => report.reporter === actor);
+  const appealHistory = (state.appeals || []).filter(appeal => appeal.actor === actor);
+  const { reports, appeals, blocks, ruleAcceptances, restrictedUsers, ...publicState } = state;
+  return { ...publicState, profiles, readPositions, rulesVersion: RULES_VERSION,
+    rulesAccepted: ruleAcceptances?.[actor]?.version === RULES_VERSION,
+    blockedUsers: blocks?.[actor] || [], reportHistory, appealHistory, isModerator,
+    ...(moderatorId ? { moderatorId } : {}),
+    moderationQueue: isModerator ? [
+      ...(reports || []).map(report => ({ ...report, queueType: 'report' })),
+      ...(appeals || []).map(appeal => ({ ...appeal, queueType: 'appeal' })),
+    ] : [],
+    accountRestricted: Boolean(restrictedUsers?.[actor]),
+    capabilities: { replyTo: true, mentions: true, reactions: true }, topics: state.topics.filter(topic => {
+      if (topic.kind !== 'dm') return true;
+      const isParticipant = topic.requester === actor || topic.recipient === actor || topic.members?.includes(actor);
+      if (!isParticipant) return false;
+      const peer = topic.requester === actor ? topic.recipient : topic.requester;
+      return !blocks?.[actor]?.includes(peer) && !blocks?.[peer]?.includes(actor);
+    }) };
 }
 
 function purgeRemovedConversationMedia(previous, next, voiceDirectory, imageDirectory) {
-  const nextTopicIds = new Set(next.topics.map(topic => topic.id));
-  const retainedVoice = new Set();
-  const retainedImages = new Set();
-  for (const topic of next.topics) for (const message of topic.messages || []) {
-    if (message.uri?.startsWith('/voice/')) retainedVoice.add(message.uri.slice('/voice/'.length));
-    if (message.imageId) retainedImages.add(message.imageId);
-  }
-  for (const topic of previous.topics) {
-    if (nextTopicIds.has(topic.id)) continue;
-    for (const message of topic.messages || []) {
-      const voiceId = message.uri?.startsWith('/voice/') ? message.uri.slice('/voice/'.length) : null;
-      if (voiceId && isVoiceId(voiceId) && !retainedVoice.has(voiceId))
-        fs.rmSync(path.join(voiceDirectory, voiceId), { force: true });
-      const imageId = message.imageId;
-      if (imageId && isImageId(imageId) && !retainedImages.has(imageId))
-        fs.rmSync(path.join(imageDirectory, imageId), { force: true });
+  const mediaReferences = state => {
+    const refs = new Set();
+    for (const profile of Object.values(state.profiles || {})) if (profile.photoId) refs.add('images/' + profile.photoId);
+    for (const topic of state.topics || []) for (const message of topic.messages || []) {
+      if (message.uri?.startsWith('/voice/')) refs.add('voice/' + message.uri.slice('/voice/'.length));
+      if (message.imageId) refs.add('images/' + message.imageId);
     }
+    return refs;
+  };
+  const retained = mediaReferences(next);
+  for (const reference of mediaReferences(previous)) {
+    if (retained.has(reference)) continue;
+    const [kind, id] = reference.split('/');
+    if (kind === 'voice' && isVoiceId(id)) fs.rmSync(path.join(voiceDirectory, id), { force: true });
+    if (kind === 'images' && isImageId(id)) fs.rmSync(path.join(imageDirectory, id), { force: true });
   }
 }
 

@@ -7,6 +7,13 @@ const { createSyncServer, ensureActiveMapDemoConversations, purgeRemovedConversa
 const { CAMPUS } = require('../src/model');
 const { peerRequest, listConversations } = require('../scripts/demo-peer');
 
+async function acceptRules(base, ...actors) {
+  const state = await (await fetch(base + '/state?actor=guest')).json();
+  for (const actor of actors) await peerRequest(base, {
+    type: 'acceptRules', actor, data: { version: state.rulesVersion },
+  });
+}
+
 test('expired seed conversations get fresh map demo copies without replacing history', () => {
   const now = Date.now();
   const oldTopics = require('../src/model').seed(now - 3 * 24 * 60 * 60 * 1000)
@@ -32,6 +39,7 @@ test('demo service persists changes across restarts', async () => {
   async function stop() { await new Promise(resolve => server.close(resolve)); }
   try {
     let base = await start();
+    await acceptRules(base, 'a', 'b');
     const response = await fetch(base + '/actions', { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ type: 'create', actor: 'a', position: CAMPUS, data: { id: 'persisted', title: 'Campus study', point: CAMPUS } }) });
     assert.equal(response.status, 200);
@@ -73,6 +81,7 @@ test('DM records are returned only to participants and remain locked until accep
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const base = 'http://127.0.0.1:' + server.address().port;
   try {
+    await acceptRules(base, 'a', 'b');
     await peerRequest(base, { type: 'dmRequest', actor: 'a', data: { id: 'dm-private', recipient: 'b', text: 'Hello from a conversation' } });
     const senderState = await (await fetch(base + '/state?actor=a')).json();
     const recipientState = await (await fetch(base + '/state?actor=b')).json();
@@ -99,6 +108,7 @@ test('profiles are private by default and accepted DM partners can view each oth
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const base = 'http://127.0.0.1:' + server.address().port;
   try {
+    await acceptRules(base, 'a', 'b');
     const anonymousState = await (await fetch(base + '/state?actor=c')).json();
     assert.equal(anonymousState.profiles.a, undefined);
     assert.equal(anonymousState.profiles.b, undefined);

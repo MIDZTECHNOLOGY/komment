@@ -6,6 +6,7 @@ import formats from './voiceFormats';
 import imageFormats from './imageFormats';
 import queue from './outbox';
 import { loadSyncStore, saveSyncStore } from './syncStorage';
+import { randomId } from './syncIds';
 
 const { MAX_VOICE_BYTES, VOICE_TYPES, voiceExtension } = formats;
 const { MAX_IMAGE_BYTES, IMAGE_TYPES, imageExtension } = imageFormats;
@@ -58,7 +59,7 @@ function stabilizeSnapshot(snapshot, previous) {
   }) };
 }
 
-async function request(path, action) {
+async function request(path, action, moderatorAuth = null) {
   if (!base) throw new Error('Set the komment API URL in your Expo environment.');
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 7000);
@@ -66,6 +67,10 @@ async function request(path, action) {
     let response;
     const headers = action ? { 'Content-Type': 'application/json' } : {};
     if (syncToken) headers.Authorization = 'Bearer ' + syncToken;
+    if (moderatorAuth?.staffId && moderatorAuth?.token) {
+      headers['X-Komment-Staff-Id'] = moderatorAuth.staffId;
+      headers['X-Komment-Staff-Token'] = moderatorAuth.token;
+    }
     try {
       response = await fetch(base + path, {
         method: action ? 'POST' : 'GET',
@@ -97,10 +102,11 @@ async function createStagingUpload(kind, extension) {
   return body;
 }
 
-export function useOnlineSync(onSnapshot, personId) {
+export function useOnlineSync(onSnapshot, personId, moderatorAuth = null) {
   const [initial] = useState(() => syncEnabled ? loadSyncStore() : emptyStore);
   const store = useRef(initial);
   const [outbox, setOutbox] = useState(initial.outbox);
+  const [guestId, setGuestId] = useState(initial.guestId);
   const [status, setStatus] = useState(syncEnabled ? 'connecting' : 'local');
   const connection = useRef(status);
   const revision = useRef(-1);
@@ -109,9 +115,11 @@ export function useOnlineSync(onSnapshot, personId) {
   const initialActor = personId || initial.guestId;
   const actor = useRef(initialActor);
   const observedActor = useRef(initialActor);
+  const moderatorAuthRef = useRef(moderatorAuth);
   const flushing = useRef(false);
   callback.current = onSnapshot;
-  actor.current = personId || initial.guestId;
+  actor.current = personId || guestId;
+  moderatorAuthRef.current = moderatorAuth;
 
   const setConnection = useCallback(value => { connection.current = value; setStatus(value); }, []);
   const save = useCallback((next, required = false) => {
@@ -132,7 +140,10 @@ export function useOnlineSync(onSnapshot, personId) {
       revision.current = snapshot.revision;
       const normalized = normalizeSnapshot(snapshot);
       const stable = stabilizeSnapshot(normalized, store.current.snapshot);
-      save({ ...store.current, snapshot: stable, snapshotActor });
+      const cacheSafe = stable.isModerator
+        ? { ...stable, isModerator: false, moderatorId: null, moderationQueue: [] }
+        : stable;
+      save({ ...store.current, snapshot: cacheSafe, snapshotActor });
       publish(stable);
     }
     setConnection('online');
@@ -153,7 +164,7 @@ export function useOnlineSync(onSnapshot, personId) {
           continue;
         }
         try {
-          const snapshot = await request('/actions', item.action);
+          const snapshot = await request('/actions', item.action, moderatorAuthRef.current);
           accept(snapshot, item.action.actor);
           if (!changeQueue(items => removeQueued(items, id))) break;
         } catch (error) {
@@ -167,14 +178,17 @@ export function useOnlineSync(onSnapshot, personId) {
   useEffect(() => {
     if (!syncEnabled) return;
     if (store.current.snapshot && store.current.snapshotActor === actor.current) {
-      revision.current = store.current.snapshot.revision;
-      publish(normalizeSnapshot(store.current.snapshot));
+      const cached = normalizeSnapshot(store.current.snapshot);
+      const cacheSafe = { ...cached, isModerator: false, moderatorId: null, moderationQueue: [] };
+      save({ ...store.current, snapshot: cacheSafe });
+      publish(cacheSafe);
     }
+    revision.current = -1;
     let stopped = false, timer;
     const poll = async () => {
       try {
         const requestedActor = actor.current;
-        const snapshot = await request('/state?actor=' + encodeURIComponent(requestedActor));
+        const snapshot = await request('/state?actor=' + encodeURIComponent(requestedActor), null, moderatorAuthRef.current);
         if (stopped) return;
         accept(snapshot, requestedActor);
         await flush();
@@ -185,21 +199,34 @@ export function useOnlineSync(onSnapshot, personId) {
     };
     poll();
     return () => { stopped = true; clearTimeout(timer); };
-  }, [accept, flush, publish, setConnection]);
+  }, [accept, flush, publish, save, setConnection, moderatorAuth]);
   useEffect(() => {
-    const nextActor = personId || initial.guestId;
+    const nextActor = personId || guestId;
     if (observedActor.current === nextActor) return;
     observedActor.current = nextActor;
     revision.current = -1;
     save({ ...store.current, snapshot: null, snapshotActor: null });
     callback.current({ revision: -1, topics: [], verified: [] });
     if (syncEnabled) setConnection('connecting');
-  }, [personId, initial.guestId, save, setConnection]);
+  }, [personId, guestId, save, setConnection]);
   useEffect(() => {
     if (syncEnabled && status === 'online') flush();
   }, [personId, status, flush]);
 
   const removePendingMessage = useCallback(id => changeQueue(items => removeQueued(items, id)), [changeQueue]);
+  const clearAccountData = useCallback(accountId => {
+    if (!accountId) return false;
+    const current = store.current;
+    const clearSnapshot = current.snapshotActor === accountId;
+    const clearGuest = current.guestId === accountId;
+    const saved = save({ ...current,
+      ...(clearGuest ? { guestId: 'guest-' + randomId() } : {}),
+      outbox: current.outbox.filter(item => item.action?.actor !== accountId),
+      ...(clearSnapshot ? { snapshot: null, snapshotActor: null } : {}),
+    }, true);
+    if (saved && clearGuest) setGuestId(store.current.guestId);
+    return saved;
+  }, [save]);
 
   const send = useCallback(async action => {
     const queueText = () => {
@@ -210,18 +237,18 @@ export function useOnlineSync(onSnapshot, personId) {
     try {
       if (action.type === 'send' && ((action.data?.replyTo && !capabilities.current.replyTo) ||
         (action.data?.mentionIds?.length && !capabilities.current.mentions))) {
-        const snapshot = await request('/state?actor=' + encodeURIComponent(action.actor));
+        const snapshot = await request('/state?actor=' + encodeURIComponent(action.actor), null, moderatorAuthRef.current);
         accept(snapshot, action.actor);
         if ((action.data?.replyTo && !snapshot.capabilities?.replyTo) || (action.data?.mentionIds?.length && !snapshot.capabilities?.mentions))
           return { ok: false, error: 'Restart the Komment sync service with Ctrl+C and npm.cmd run dev:sync to send replies and mentions.' };
       }
       if (action.type === 'react' && !capabilities.current.reactions) {
-        const snapshot = await request('/state?actor=' + encodeURIComponent(action.actor));
+        const snapshot = await request('/state?actor=' + encodeURIComponent(action.actor), null, moderatorAuthRef.current);
         accept(snapshot, action.actor);
         if (!snapshot.capabilities?.reactions)
           return { ok: false, error: 'Restart the Komment sync service with Ctrl+C and npm.cmd run dev:sync to enable reactions.' };
       }
-      const snapshot = await request('/actions', action);
+      const snapshot = await request('/actions', action, moderatorAuthRef.current);
       accept(snapshot, action.actor);
       return { ok: true };
     } catch (error) {
@@ -232,6 +259,22 @@ export function useOnlineSync(onSnapshot, personId) {
       return { ok: false, error: error.message || 'Could not reach the demo server.' };
     }
   }, [accept, changeQueue, setConnection]);
+  const authenticateModerator = useCallback(async (staffId, token) => {
+    if (!staffId?.trim() || !token) return { ok: false, error: 'Enter the staff ID and access token.' };
+    if (!syncEnabled) return { ok: false, error: 'Staff sign-in requires the hosted service.' };
+    const credentials = { staffId: staffId.trim(), token };
+    try {
+      const requestedActor = actor.current;
+      const snapshot = await request('/state?actor=' + encodeURIComponent(requestedActor), null, credentials);
+      if (!snapshot.isModerator || snapshot.moderatorId !== credentials.staffId)
+        return { ok: false, error: 'Staff access could not be verified. Check the staff ID and token.' };
+      revision.current = -1;
+      accept(snapshot, requestedActor);
+      return { ok: true, moderatorId: snapshot.moderatorId };
+    } catch (error) {
+      return { ok: false, error: error.message || 'Could not verify staff access.' };
+    }
+  }, [accept]);
   const uploadVoice = useCallback(async uri => {
     try {
       if (!base) throw new Error('Set the demo service URL first.');
@@ -270,5 +313,6 @@ export function useOnlineSync(onSnapshot, personId) {
       return { ok: true, imageId: body.imageId, mimeType: body.mimeType };
     } catch (error) { return { ok: false, error: error.message || 'Image upload failed.' }; }
   }, []);
-  return { status, send, uploadVoice, uploadImage, outbox, guestId: initial.guestId, removePendingMessage };
+  return { status, send, uploadVoice, uploadImage, outbox,
+    removePendingMessage, clearAccountData, authenticateModerator, guestId };
 }

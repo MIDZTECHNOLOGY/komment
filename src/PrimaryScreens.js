@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Keyboard, Platform, Pressable, ScrollView, TextInput, View } from 'react-native';
-import { Action, Card, Icon, T } from './ui';
-import { Content, Note, Page } from './layout';
+import { Action, Card, Chip, Icon, T } from './ui';
+import { Content, Note, Page, Sheet, Wrap } from './layout';
 import { PEOPLE } from './model';
 import mentionTools from './mentions';
 import unreadTools from './unreadMessages';
@@ -60,17 +60,21 @@ export function HomeNavigation({ c, active, onSelect, layout = 'bottom', dmUnrea
   </View>;
 }
 
-export function ConversationListScreen({ c, topics, actor, readPositions = {}, onBack, onOpen, onCreate, compact = false, selectedId = null }) {
+export function ConversationListScreen({ c, topics, actor, readPositions = {}, blockedUsers = [], onBack, onOpen, onCreate, compact = false, selectedId = null }) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
+  const [category, setCategory] = useState('All topics');
   const back = () => {
     if (searchOpen) { Keyboard.dismiss(); setQuery(''); setSearchOpen(false); }
     else onBack();
   };
   const normalized = query.trim().toLowerCase();
-  const results = normalized ? topics.filter(topic => [topic.title, topic.category, ...(topic.tags || [])]
-    .join(' ').toLowerCase().includes(normalized)) : topics;
-  const suggestions = topics.slice().sort((a, b) => (b.members?.length || 0) - (a.members?.length || 0)
+  const categories = [...new Set(topics.map(topic => topic.category).filter(Boolean))].sort();
+  const activeCategory = categories.includes(category) ? category : 'All topics';
+  const categoryTopics = activeCategory === 'All topics' ? topics : topics.filter(topic => topic.category === activeCategory);
+  const results = normalized ? categoryTopics.filter(topic => [topic.title, topic.category, ...(topic.tags || [])]
+    .join(' ').toLowerCase().includes(normalized)) : categoryTopics;
+  const suggestions = categoryTopics.slice().sort((a, b) => (b.members?.length || 0) - (a.members?.length || 0)
     || (b.updatedAt || 0) - (a.updatedAt || 0)).slice(0, 5);
   const displayedTopics = searchOpen && !normalized ? suggestions : results;
   const actions = <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
@@ -104,21 +108,29 @@ export function ConversationListScreen({ c, topics, actor, readPositions = {}, o
   </View> : null;
   return <Page c={c} title="Conversations" subtitle="Topics you can join" back={back} actions={actions} header={searchHeader}>
     <Content paddingBottom={compact ? 24 : 100} paddingHorizontal={compact ? 14 : 24}>
+      {!searchOpen && categories.length > 0 && <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }}
+        contentContainerStyle={{ gap: 8, alignItems: 'center' }}>
+        {['All topics', ...categories].map(item => <Chip key={item} c={c} label={item}
+          active={activeCategory === item} onPress={() => setCategory(item)} />)}
+      </ScrollView>}
       {searchOpen && !normalized && <T c={c} size={15} weight="bold">Top conversations</T>}
       {displayedTopics.length ? displayedTopics.map(topic => <Pressable key={topic.id} accessibilityRole="button"
         accessibilityState={{ selected: selectedId === topic.id }} onPress={() => onOpen(topic.id)}>
-        <Card c={c} style={compact ? { padding: 12, backgroundColor: selectedId === topic.id ? c.soft : c.surface } : undefined}>
+        {(() => {
+          const latestVisibleMessage = topic.messages.slice().reverse().find(message => !blockedUsers.includes(message.author));
+          return <Card c={c} style={compact ? { padding: 12, backgroundColor: selectedId === topic.id ? c.soft : c.surface } : undefined}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
             <T c={c} size={16} weight="medium" style={{ flex: 1 }}>{topic.title}</T>
-            {topic.members?.includes(actor) && countUnreadMessages(topic, actor, readPositions[`${actor}:${topic.id}`]) > 0 &&
-              <UnreadBadge c={c} count={countUnreadMessages(topic, actor, readPositions[`${actor}:${topic.id}`])} />}
-            {mentionTools.hasUnreadMention(topic, actor, readPositions[`${actor}:${topic.id}`]) && <T c={c} size={12} color={c.primary} weight="bold" accessibilityLabel="You were mentioned">@ Mentioned</T>}
+            {topic.members?.includes(actor) && countUnreadMessages(topic, actor, readPositions[`${actor}:${topic.id}`], blockedUsers) > 0 &&
+              <UnreadBadge c={c} count={countUnreadMessages(topic, actor, readPositions[`${actor}:${topic.id}`], blockedUsers)} />}
+            {mentionTools.hasUnreadMention(topic, actor, readPositions[`${actor}:${topic.id}`], blockedUsers) && <T c={c} size={12} color={c.primary} weight="bold" accessibilityLabel="You were mentioned">@ Mentioned</T>}
           </View>
           <Note c={c}>{topic.category} · {topic.rating} · {topic.members.length} members</Note>
-          {!!topic.messages?.length && <T c={c} size={13} color={c.muted} numberOfLines={2}>
-            {topic.messages.at(-1).uri ? 'Voice note' : topic.messages.at(-1).text || 'Image'}
+          {latestVisibleMessage && <T c={c} size={13} color={c.muted} numberOfLines={2}>
+            {latestVisibleMessage.uri ? 'Voice note' : latestVisibleMessage.text || 'Image'}
           </T>}
-        </Card>
+        </Card>;
+        })()}
       </Pressable>) : <Card c={c}><T c={c} weight="medium">{normalized ? 'No matching topics' : 'No conversations to show'}</T>
         <Note c={c}>{normalized ? 'Try another search.' : 'Conversations near UNILAG will appear here.'}</Note></Card>}
     </Content>
@@ -126,13 +138,17 @@ export function ConversationListScreen({ c, topics, actor, readPositions = {}, o
 }
 
 export function DmInboxScreen({ c, actor, dms, readPositions = {}, folder = 'inbox', onFolderChange, onMarkRequestsRead,
-  selectedId, onBack, onResolve, onOpen, mobileLayout = Platform.OS !== 'web' }) {
-  const incoming = dms.filter(dm => dm.dmStatus === 'pending' && dm.recipient === actor);
-  const outgoing = dms.filter(dm => dm.dmStatus === 'pending' && dm.requester === actor);
-  const active = dms.filter(dm => dm.dmStatus === 'active' && dm.members.includes(actor));
+  selectedId, onBack, onResolve, onOpen, onReport, onBlock, blockedUsers = [], mobileLayout = Platform.OS !== 'web' }) {
+  const [reportingRequest, setReportingRequest] = useState(null);
+  const [reportReason, setReportReason] = useState('other');
+  const [reportDetails, setReportDetails] = useState('');
+  const incoming = dms.filter(dm => dm.dmStatus === 'pending' && dm.recipient === actor && !blockedUsers.includes(dm.requester));
+  const outgoing = dms.filter(dm => dm.dmStatus === 'pending' && dm.requester === actor && !blockedUsers.includes(dm.recipient));
+  const active = dms.filter(dm => dm.dmStatus === 'active' && dm.members.includes(actor) &&
+    !blockedUsers.includes(dm.requester === actor ? dm.recipient : dm.requester));
   const inboxItems = [...active, ...outgoing].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-  const requestUnread = countUnreadConversations(incoming, actor, readPositions);
-  const inboxUnread = countUnreadConversations(inboxItems, actor, readPositions);
+  const requestUnread = countUnreadConversations(incoming, actor, readPositions, blockedUsers);
+  const inboxUnread = countUnreadConversations(inboxItems, actor, readPositions, blockedUsers);
   useEffect(() => {
     if (folder === 'requests' && incoming.length) onMarkRequestsRead?.(incoming);
   }, [folder, incoming.map(dm => `${dm.id}:${dm.messages?.at(-1)?.id || ''}`).join('|')]);
@@ -154,7 +170,7 @@ export function DmInboxScreen({ c, actor, dms, readPositions = {}, folder = 'inb
   const chatRow = (dm, pending = false) => {
     const name = labelFor(dm.requester === actor ? dm.recipient : dm.requester);
     const last = dm.messages?.at(-1);
-    const unreadCount = countUnreadMessages(dm, actor, readPositions[`${actor}:${dm.id}`]);
+    const unreadCount = countUnreadMessages(dm, actor, readPositions[`${actor}:${dm.id}`], blockedUsers);
     return <Pressable key={dm.id} accessibilityRole="button" accessibilityState={{ selected: selected(dm.id) }} onPress={() => onOpen(dm.id)}>
       <Card c={c} style={{ minHeight: 72, paddingVertical: 11, flexDirection: 'row', alignItems: 'center', gap: 11,
         backgroundColor: selected(dm.id) ? c.soft : c.surface, borderRadius: 15 }}>
@@ -173,12 +189,18 @@ export function DmInboxScreen({ c, actor, dms, readPositions = {}, folder = 'inb
       <T c={c} size={14} weight="bold">Received</T>
       {incoming.map(dm => <Card key={dm.id} c={c} style={{ borderRadius: 15, padding: 13 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><T c={c} weight="medium" style={{ flex: 1 }}>{labelFor(dm.requester)}</T>
-          {countUnreadMessages(dm, actor, readPositions[`${actor}:${dm.id}`]) > 0 &&
-            <UnreadBadge c={c} count={countUnreadMessages(dm, actor, readPositions[`${actor}:${dm.id}`])} />}</View>
+          {countUnreadMessages(dm, actor, readPositions[`${actor}:${dm.id}`], blockedUsers) > 0 &&
+            <UnreadBadge c={c} count={countUnreadMessages(dm, actor, readPositions[`${actor}:${dm.id}`], blockedUsers)} />}</View>
         <Note c={c} numberOfLines={2}>{dm.messages?.[0]?.text || 'Sent you a message request.'}</Note>
         <View style={{ flexDirection: 'row', gap: 8, marginTop: 2 }}>
           <View style={{ flex: 1 }}><Action c={c} label="Accept" onPress={() => onResolve(dm.id, true)} /></View>
           <View style={{ flex: 1 }}><Action c={c} secondary label="Decline" onPress={() => onResolve(dm.id, false)} /></View>
+        </View>
+        <View style={{ flexDirection: 'row', gap: 8 }}>
+          {onReport && <View style={{ flex: 1 }}><Action c={c} secondary icon="flag-outline" label="Report" onPress={() => {
+            setReportingRequest(dm); setReportReason('other'); setReportDetails('');
+          }} /></View>}
+          {onBlock && <View style={{ flex: 1 }}><Action c={c} secondary icon="ban-outline" label="Block" onPress={() => onBlock(dm)} /></View>}
         </View>
       </Card>)}
     </>}
@@ -187,32 +209,49 @@ export function DmInboxScreen({ c, actor, dms, readPositions = {}, folder = 'inb
   </>;
   const inbox = inboxItems.length ? <>{inboxItems.map(dm => chatRow(dm, dm.dmStatus === 'pending'))}</> : <Card c={c}><T c={c} weight="medium">No private chats yet</T>
     <Note c={c}>Private conversations and sent message requests will appear in your inbox.</Note></Card>;
+  const reportSheet = reportingRequest && <Sheet c={c} onDismiss={() => setReportingRequest(null)}>
+    <T c={c} size={20} weight="bold">Report message request</T>
+    <Note c={c}>Choose the closest reason. You can add context for the pilot moderation team.</Note>
+    <Wrap>{[
+      ['harassment', 'Harassment'], ['threats', 'Threats'], ['targeted-violence', 'Targeted violence'], ['sexual-content', 'Sexual content'],
+      ['child-safety', 'Child safety'], ['personal-information', 'Private info'], ['spam', 'Spam'], ['other', 'Other'],
+    ].map(([id, label]) => <Chip key={id} c={c} label={label} active={reportReason === id} onPress={() => setReportReason(id)} />)}</Wrap>
+    <TextInput value={reportDetails} onChangeText={setReportDetails} maxLength={500} multiline
+      placeholder="Add details (optional)" placeholderTextColor={c.muted} accessibilityLabel="Optional report details"
+      style={{ minHeight: 84, maxHeight: 150, color: c.text, backgroundColor: c.bg, borderRadius: 16, padding: 13,
+        fontFamily: 'Poppins_400Regular', textAlignVertical: 'top' }} />
+    <Action c={c} label="Submit report" onPress={async () => {
+      const submitted = await onReport?.(reportingRequest, reportReason, reportDetails);
+      if (submitted !== false) setReportingRequest(null);
+    }} />
+    <Action c={c} secondary label="Cancel" onPress={() => setReportingRequest(null)} />
+  </Sheet>;
 
-  if (wideWebLayout) return <View style={{ width: 370, maxWidth: '36%', minWidth: 305, minHeight: 0,
+  if (wideWebLayout) return <><View style={{ width: 370, maxWidth: '36%', minWidth: 305, minHeight: 0,
     backgroundColor: c.bg, borderRightWidth: 1, borderColor: c.line }}>
-    <View style={{ paddingHorizontal: 18, paddingTop: 18, paddingBottom: 14, gap: 14 }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-        {onBack && <Pressable accessibilityLabel="Back to map" onPress={onBack} style={{ padding: 4 }}><Icon name="chevron-back" color={c.text} size={24} /></Pressable>}
-        <View style={{ flex: 1 }}><T c={c} size={22} weight="bold">Inbox</T><Note c={c}>Direct messages</Note></View>
+      <View style={{ paddingHorizontal: 18, paddingTop: 18, paddingBottom: 14, gap: 14 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+          {onBack && <Pressable accessibilityLabel="Back to map" onPress={onBack} style={{ padding: 4 }}><Icon name="chevron-back" color={c.text} size={24} /></Pressable>}
+          <View style={{ flex: 1 }}><T c={c} size={22} weight="bold">Inbox</T><Note c={c}>Direct messages</Note></View>
+        </View>
+        {switcher}
       </View>
-      {switcher}
-    </View>
-    <ScrollView contentContainerStyle={{ paddingHorizontal: 13, paddingBottom: 24, gap: 7 }}>
-      {folder === 'inbox' ? <>
-        <T c={c} size={14} weight="bold" style={{ paddingHorizontal: 3, paddingTop: 3 }}>Private chats</T>
-        {inbox}
-      </> : requests}
-    </ScrollView>
-  </View>;
+      <ScrollView contentContainerStyle={{ paddingHorizontal: 13, paddingBottom: 24, gap: 7 }}>
+        {folder === 'inbox' ? <>
+          <T c={c} size={14} weight="bold" style={{ paddingHorizontal: 3, paddingTop: 3 }}>Private chats</T>
+          {inbox}
+        </> : requests}
+      </ScrollView>
+    </View>{reportSheet}</>;
 
-  return <Page c={c} title="Inbox" subtitle="Direct messages" back={onBack}>
-    <Content paddingBottom={100}>
-      {switcher}
-      {folder === 'inbox' ? <>
-        <T c={c} size={16} weight="bold">Private chats</T>{inbox}
-      </> : requests}
-    </Content>
-  </Page>;
+  return <><Page c={c} title="Inbox" subtitle="Direct messages" back={onBack}>
+      <Content paddingBottom={100}>
+        {switcher}
+        {folder === 'inbox' ? <>
+          <T c={c} size={16} weight="bold">Private chats</T>{inbox}
+        </> : requests}
+      </Content>
+    </Page>{reportSheet}</>;
 }
 
 export function DmPendingScreen({ c, topic, actor, onBack, syncStatus, mobileLayout = Platform.OS !== 'web' }) {

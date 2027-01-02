@@ -6,7 +6,7 @@ import { INTERNET_RADIUS_METERS, groupPlaces } from './model';
 import mentionTools from './mentions';
 
 export default function MapScreen({ c, topics, position, now, playback, syncStatus, actor, readPositions = {},
-  mobileLayout = Platform.OS !== 'web', onProfile, onOpen, onLocate }) {
+  blockedUsers = [], mobileLayout = Platform.OS !== 'web', onProfile, onOpen, onLocate }) {
   const map = useRef(null);
   const [selected, select] = useState(null);
   const places = useMemo(() => groupPlaces(topics), [topics]);
@@ -17,7 +17,8 @@ export default function MapScreen({ c, topics, position, now, playback, syncStat
     || String(place.latest?.title || '').trim().toLowerCase() === 'campus hot gist'
     || place.topics?.some(isHotGistTopic))?.id;
   const active = places.find(p => p.id === selected);
-  const last = active?.latest.messages.at(-1);
+  const activeMessages = active?.latest.messages.filter(message => !blockedUsers.includes(message.author)) || [];
+  const last = activeMessages.at(-1);
   const locate = async () => {
     const point = await onLocate();
     if (point) map.current?.animateToRegion({ ...point, latitudeDelta: .03, longitudeDelta: .03 }, 500);
@@ -52,11 +53,12 @@ export default function MapScreen({ c, topics, position, now, playback, syncStat
     </View>
     {active && <Card c={c} style={Platform.OS === 'web' && !mobileLayout ? s.webPreview : s.preview}>
       <View style={s.row}><T c={c} size={20} weight="bold" style={{ flex: 1 }}>{active.latest.title}</T>
-        {mentionTools.hasUnreadMention(active.latest, actor, readPositions[`${actor}:${active.latest.id}`]) && <T c={c} color={c.primary} weight="bold">@</T>}
+        {mentionTools.hasUnreadMention(active.latest, actor, readPositions[`${actor}:${active.latest.id}`], blockedUsers) && <T c={c} color={c.primary} weight="bold">@</T>}
         <Pressable accessibilityLabel="Close preview" onPress={() => select(null)} style={[s.small, { backgroundColor: c.soft }]}>
           <Icon name="close" color={c.primary} size={17} /></Pressable></View>
+      <T c={c} color={c.muted} size={12}>{[active.latest.category, active.latest.rating].filter(Boolean).join(' · ')}</T>
       <View style={s.row}><View style={s.live} /><T c={c} color={c.muted} size={12}>{active.latest.members.length} people talking</T></View>
-      {active.latest.messages.slice(-2).map(m => {
+      {activeMessages.slice(-2).map(m => {
         const number = Math.max(1, active.latest.members.indexOf(m.author) + 1);
         return <View key={m.id} style={{ flexDirection: 'row', gap: 10, alignItems: 'flex-start' }}>
           <Avatar c={c} number={number} size={34} />

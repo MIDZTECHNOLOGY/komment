@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { BackHandler, Platform, Pressable, ScrollView, StatusBar, TextInput, View, useColorScheme, useWindowDimensions } from 'react-native';
+import { BackHandler, Linking, Platform, Pressable, ScrollView, StatusBar, TextInput, View, useColorScheme, useWindowDimensions } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { NavigationBar } from 'expo-navigation-bar';
 import * as Location from 'expo-location';
@@ -7,34 +7,82 @@ import * as ImagePicker from 'expo-image-picker';
 import { AppDialog, showAppAlert } from './src/AppDialog';
 import { useFonts, Poppins_400Regular, Poppins_600SemiBold, Poppins_700Bold } from '@expo-google-fonts/poppins';
 import MapScreen from './src/MapScreen';
-import { AuthFlow, WelcomeScreen, LoadingScreen, Create, Created, Chat, Members, Profile, WebProfilePane, Result, SettingsDetail, VerificationFlow, Voting, emptyDraft } from './src/Screens';
-import { colors, Icon, T } from './src/ui';
+import { AuthFlow, AgeEligibilityScreen, WelcomeScreen, LoadingScreen, Create, Created, Chat, Members, Profile, WebProfilePane, Result, SettingsDetail, VerificationFlow, Voting, emptyDraft } from './src/Screens';
+import { Action, Chip, colors, Icon, T } from './src/ui';
 import { CAMPUS, DAY, VOTE_TIME, INTERNET_RADIUS_METERS, CREATE_RADIUS_METERS, PEOPLE, distance, eligible, seed, visibleTopics, join, requestJoin, createDmRequest, resolveDmRequest, reactToMessage, resolveJoinRequest, removeMember, extend, startBallot, requestDeletion, startKeepOpenVote, castVote, tick } from './src/model';
 import { syncEnabled, useOnlineSync } from './src/syncClient';
 import { randomId } from './src/syncIds';
+import contentFilter from './src/contentFilter';
+import moderationPolicy from './src/moderationPolicy';
 import outboxTools from './src/outbox';
 import mentionTools from './src/mentions';
 import { loadChatReadPositions, saveChatReadPositions } from './src/chatReadStore';
-import { loadAccountId, saveAccountId } from './src/accountStore';
+import { loadAccountId, saveAccountId, loadAgeEligibility, saveAgeEligibility, clearAgeEligibility } from './src/accountStore';
 import { loadProfiles, saveProfiles } from './src/profileStore';
+import onlineStateTools from './src/onlineState';
 import { HomeNavigation, ConversationListScreen, DmInboxScreen, DmRequestComposeScreen, DmPendingScreen } from './src/PrimaryScreens';
 import { countUnreadConversations } from './src/unreadMessages';
-import { BackNavigation } from './src/layout';
+import { BackNavigation, Note, Sheet, Wrap } from './src/layout';
+
+const COMMUNITY_RULES_VERSION = '2027-01-02-v2';
+const DEMO_SAFETY_CONTACT = 'support-demo@example.com';
+const DEMO_CHILD_SAFETY_CONTACT = 'child-safety-demo@example.com';
+const DEMO_ACCOUNT_DELETION_CONTACT = 'account-deletion-demo@example.com';
+const DEMO_PRIVACY_CONTACT = 'privacy-demo@example.com';
+const SAFETY_CONTACT = process.env.EXPO_PUBLIC_SAFETY_CONTACT?.trim() || DEMO_SAFETY_CONTACT;
+const CHILD_SAFETY_CONTACT = process.env.EXPO_PUBLIC_CHILD_SAFETY_CONTACT?.trim() || DEMO_CHILD_SAFETY_CONTACT;
+const ACCOUNT_DELETION_CONTACT = process.env.EXPO_PUBLIC_ACCOUNT_DELETION_CONTACT?.trim() || DEMO_ACCOUNT_DELETION_CONTACT;
+const ACCOUNT_DELETION_URL = process.env.EXPO_PUBLIC_ACCOUNT_DELETION_URL?.trim() || '';
+const PRIVACY_CONTACT = process.env.EXPO_PUBLIC_PRIVACY_CONTACT?.trim() || DEMO_PRIVACY_CONTACT;
+const PRIVACY_URL = process.env.EXPO_PUBLIC_PRIVACY_URL?.trim() || '';
+const SAFETY_CONTACT_IS_DEMO = !process.env.EXPO_PUBLIC_SAFETY_CONTACT?.trim();
+const CHILD_SAFETY_CONTACT_IS_DEMO = !process.env.EXPO_PUBLIC_CHILD_SAFETY_CONTACT?.trim();
+const ACCOUNT_DELETION_CONTACT_IS_DEMO = !process.env.EXPO_PUBLIC_ACCOUNT_DELETION_CONTACT?.trim() || ACCOUNT_DELETION_CONTACT === DEMO_ACCOUNT_DELETION_CONTACT;
+const PRIVACY_CONTACT_IS_DEMO = !process.env.EXPO_PUBLIC_PRIVACY_CONTACT?.trim() || PRIVACY_CONTACT === DEMO_PRIVACY_CONTACT;
+const { inspectTextContent } = contentFilter;
+
+function publicAccountDeletionUrl() {
+  if (ACCOUNT_DELETION_URL) return ACCOUNT_DELETION_URL;
+  const origin = Platform.OS === 'web' ? globalThis.location?.origin : (() => {
+    try { return new URL(process.env.EXPO_PUBLIC_KOMMENT_API_URL || '').origin; } catch { return ''; }
+  })();
+  if (!origin || /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) return '';
+  return new URL('/account-deletion', origin).toString();
+}
+
+function publicPrivacyUrl() {
+  if (PRIVACY_URL) return PRIVACY_URL;
+  const origin = Platform.OS === 'web' ? globalThis.location?.origin : (() => {
+    try { return new URL(process.env.EXPO_PUBLIC_KOMMENT_API_URL || '').origin; } catch { return ''; }
+  })();
+  if (!origin || /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) return '';
+  return new URL('/privacy', origin).toString();
+}
 
 const WEB_SETTING_ITEMS = [
   ['Appearance', 'contrast', 'Theme for map and chats'],
   ['Voice playback', 'volume-medium', 'Voice note preferences'],
   ['Notifications', 'notifications', 'Message notifications'],
   ['Location & privacy', 'location', 'Nearby discovery and location'],
+  ['Support', 'help-circle-outline', 'Help, reports and appeals'],
+  ['Account deletion', 'trash-outline', 'Privacy and safety'],
   ['Account details', 'person', 'Private account information'],
   ['Blocked users', 'ban', 'Privacy and safety'],
   ['Report history', 'flag', 'Privacy and safety'],
+  ['Community rules', 'document-text-outline', 'Privacy and safety'],
+  ['Child safety standards', 'shield-checkmark', 'Privacy and safety'],
+  ['Safety contact', 'mail', 'Privacy and safety'],
+  ['Moderator access', 'shield-checkmark', 'Privacy and safety'],
+  ['Appeal history', 'receipt', 'Privacy and safety'],
   ['Privacy information', 'lock-closed', 'Privacy and safety'],
 ];
 
-function WebSettingsRail({ c, person, selected, onSelect }) {
+function WebSettingsRail({ c, person, selected, onSelect, isModerator = false, accountRestricted = false }) {
   const [query, setQuery] = useState('');
-  const filtered = WEB_SETTING_ITEMS.filter(([label, , group]) => `${label} ${group}`.toLowerCase().includes(query.trim().toLowerCase()));
+  const items = [...WEB_SETTING_ITEMS,
+    ...(accountRestricted ? [['Appeal posting restriction', 'document-text', 'Privacy and safety']] : []),
+    ...(isModerator ? [['Moderation queue', 'shield-checkmark', 'Privacy and safety']] : [])];
+  const filtered = items.filter(([label, , group]) => `${label} ${group}`.toLowerCase().includes(query.trim().toLowerCase()));
   const openProfile = selected === 'Profile';
   return <View style={{ width: 320, flexShrink: 0, minHeight: 0, backgroundColor: c.bg, borderRightWidth: 1, borderRightColor: c.line }}>
     <View style={{ paddingHorizontal: 22, paddingTop: 20, paddingBottom: 14, gap: 14 }}>
@@ -98,7 +146,12 @@ export default function App() {
   const c = useMemo(() => colors(dark), [dark]);
   const [settings, setSettings] = useState({ auto: true, muted: false, volume: .65, notifications: true });
   const [storedTopics, setTopics] = useState(() => syncEnabled ? [] : seed());
-  const [screen, setScreen] = useState(() => loadAccountId() ? 'map' : 'welcome');
+  const [screen, setScreen] = useState(() => {
+    const ageStatus = loadAgeEligibility();
+    if (ageStatus === 'blocked') return 'ageBlocked';
+    if (ageStatus !== 'eligible') return 'ageGate';
+    return loadAccountId() ? 'map' : 'welcome';
+  });
   const [personId, setPersonId] = useState(() => {
     const saved = loadAccountId();
     return PEOPLE.some(person => person.id === saved) ? saved : null;
@@ -119,6 +172,24 @@ export default function App() {
   const [detail, setDetail] = useState('');
   const [webSelectedSetting, setWebSelectedSetting] = useState(null);
   const [profiles, setProfiles] = useState(() => loadProfiles());
+  const [rulesAccepted, setRulesAccepted] = useState(false);
+  const [rulesPromptOpen, setRulesPromptOpen] = useState(false);
+  const [reportDraft, setReportDraft] = useState(null);
+  const [reportReason, setReportReason] = useState('other');
+  const [reportDetails, setReportDetails] = useState('');
+  const [blockedUsers, setBlockedUsers] = useState([]);
+  const [reportHistory, setReportHistory] = useState([]);
+  const [appealHistory, setAppealHistory] = useState([]);
+  const [moderationQueue, setModerationQueue] = useState([]);
+  const [localReports, setLocalReports] = useState([]);
+  const [localAppeals, setLocalAppeals] = useState([]);
+  const [localAcceptedActors, setLocalAcceptedActors] = useState([]);
+  const [localRestrictedActors, setLocalRestrictedActors] = useState([]);
+  const [localBlockMap, setLocalBlockMap] = useState({});
+  const [isModerator, setIsModerator] = useState(false);
+  const [moderatorId, setModeratorId] = useState(null);
+  const [moderatorAuth, setModeratorAuth] = useState(null);
+  const [accountRestricted, setAccountRestricted] = useState(false);
   const [offset, setOffset] = useState(0);
   const [now, setNow] = useState(Date.now());
   const ballotRef = useRef(false);
@@ -140,24 +211,38 @@ export default function App() {
     setVerified(snapshot.verified);
     if (snapshot.profiles) setProfiles(snapshot.profiles);
     if (snapshot.readPositions) setChatReadPositions(previous => ({ ...previous, ...snapshot.readPositions }));
-  }, personId);
+    setRulesAccepted(snapshot.rulesAccepted === true);
+    setBlockedUsers(Array.isArray(snapshot.blockedUsers) ? snapshot.blockedUsers : []);
+    setReportHistory(Array.isArray(snapshot.reportHistory) ? snapshot.reportHistory : []);
+    setAppealHistory(Array.isArray(snapshot.appealHistory) ? snapshot.appealHistory : []);
+    setModerationQueue(Array.isArray(snapshot.moderationQueue) ? snapshot.moderationQueue : []);
+    setIsModerator(snapshot.isModerator === true);
+    setModeratorId(snapshot.moderatorId || null);
+    setAccountRestricted(snapshot.accountRestricted === true);
+  }, personId, moderatorAuth);
   const person = PEOPLE.find(p => p.id === personId);
   const current = useMemo(() => person ? { ...person, verified: verified.includes(person.id) } : null, [person, verified]);
   const people = useMemo(() => PEOPLE.map(p => ({ ...p, verified: verified.includes(p.id) })), [verified]);
-  const actor = personId || (syncEnabled ? sync.guestId : 'guest');
+  const actor = personId || sync.guestId;
   const ownProfile = profiles[actor] || { visibility: 'private' };
   const profilePhoto = ownProfile.photoUri || null;
-  const topics = useMemo(() => syncEnabled ? outboxTools.mergeOutbox(storedTopics, sync.outbox, actor) : storedTopics,
-    [storedTopics, sync.outbox, actor]);
+  const topics = useMemo(() => {
+    const source = syncEnabled ? outboxTools.mergeOutbox(storedTopics, sync.outbox, actor) : storedTopics;
+    return source.filter(item => {
+      if (item.kind !== 'dm') return true;
+      const peer = item.requester === actor ? item.recipient : item.requester;
+      return !blockedUsers.includes(peer) && !(localBlockMap[peer] || []).includes(actor);
+    });
+  }, [storedTopics, sync.outbox, actor, blockedUsers, localBlockMap]);
   const acceptedDmPeerIds = topics.filter(item => item.kind === 'dm' && item.dmStatus === 'active' && item.members.includes(actor))
     .map(item => item.requester === actor ? item.recipient : item.requester);
   const visible = useMemo(() => visibleTopics(topics, current, position, now), [topics, current, position, now]);
   const topic = topics.find(t => t.id === topicId);
   const unreadDms = countUnreadConversations(topics.filter(item => item.kind === 'dm' && (
     (item.dmStatus === 'active' && item.members.includes(actor)) ||
-    (item.dmStatus === 'pending' && (item.requester === actor || item.recipient === actor)))), actor, chatReadPositions);
+    (item.dmStatus === 'pending' && (item.requester === actor || item.recipient === actor)))), actor, chatReadPositions, blockedUsers);
   const unreadConversations = countUnreadConversations(
-    visible.filter(item => item.kind !== 'dm' && item.members.includes(actor)), actor, chatReadPositions);
+    visible.filter(item => item.kind !== 'dm' && item.members.includes(actor)), actor, chatReadPositions, blockedUsers);
   const rememberChatReadPosition = (id, position) => {
     const key = `${actor}:${id}`;
     if (!position?.messageId || chatReadPositions[key]?.messageId === position.messageId) return;
@@ -174,6 +259,7 @@ export default function App() {
   const map = () => setScreen('map');
   const chat = () => setScreen('chat');
   const editProfilePhoto = async () => {
+    if (!rulesAccepted) { requestRulesAcceptance(); return; }
     try {
       if (Platform.OS !== 'web') {
         const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
@@ -199,6 +285,192 @@ export default function App() {
   };
   const create = () => { createOrigin.current = screen; if (personId) { setDraft(emptyDraft()); setScreen('create'); } else signIn('create'); };
   const signIn = dest => { authOrigin.current = screen; setDestination(dest); setScreen('signin'); };
+  const requestRulesAcceptance = () => { setRulesPromptOpen(true); return false; };
+  const acceptCommunityRules = async () => {
+    const accepted = await perform({ type: 'acceptRules', data: { version: COMMUNITY_RULES_VERSION } }, () => {
+      setLocalAcceptedActors(previous => previous.includes(actor) ? previous : [...previous, actor]);
+      setRulesAccepted(true);
+    });
+    if (accepted) { setRulesAccepted(true); setRulesPromptOpen(false); }
+    return accepted;
+  };
+  const reportContent = async (target, reason, details = '') => {
+    const reportTopic = target.topicId ? topics.find(item => item.id === target.topicId) : null;
+    const reportedMessage = target.targetType === 'message'
+      ? reportTopic?.messages?.find(message => message.id === target.targetId) : null;
+    const contextualMessage = target.targetType === 'user' && reportTopic?.kind === 'dm' ? reportTopic.messages?.[0] : null;
+    const targetPreview = reportedMessage
+      ? (reportedMessage.text?.trim() || (reportedMessage.voiceId || reportedMessage.uri ? 'Voice note' : reportedMessage.imageId || reportedMessage.imageUri ? 'Image attachment' : 'Message')).slice(0, 400)
+      : target.targetType === 'conversation' ? reportTopic?.title
+        : contextualMessage?.text?.trim()?.slice(0, 400);
+    const childSafety = reason === 'child-safety';
+    const report = { id: 'report-' + randomId(), ...target, reason, details: String(details || '').trim().slice(0, 500),
+      priority: childSafety ? 'urgent' : 'standard', triageStatus: childSafety ? 'urgent-review' : 'new',
+      ...(reportedMessage ? { targetAuthor: reportedMessage.author } : {}),
+      ...(targetPreview ? { targetPreview } : {}), ...(reportTopic?.title ? { conversationTitle: reportTopic.title } : {}) };
+    const ok = await perform({ type: 'report', data: report }, () => {
+      const createdAt = Date.now() + offset;
+      const saved = { ...report, ...moderationPolicy.reportSchedule(reason, createdAt), reporter: actor,
+        createdAt, status: 'open', actions: [] };
+      setLocalReports(previous => [...previous, saved]);
+      setReportHistory(previous => [...previous, saved]);
+      if (actor === 'a') setModerationQueue(previous => [...previous, saved]);
+    });
+    if (ok) showAppAlert(childSafety ? 'Child safety report received' : 'Report received', childSafety
+      ? `This report is marked urgent. Demo target: review within ${moderationPolicy.DEMO_RESPONSE_TARGETS.childSafetyReportHours} hour. The pilot is not continuously staffed, so this is not a live response promise. If someone is in immediate danger, contact local emergency services.`
+      : `Demo target: initial review within ${moderationPolicy.DEMO_RESPONSE_TARGETS.otherReportHours} hours. This is not a live response promise. You can see the report status in Report history.`);
+    return ok;
+  };
+  const reportIncomingDm = (dm, reason, details = '') =>
+    reportContent({ targetType: 'user', targetId: dm.requester, topicId: dm.id }, reason, details);
+  const reportMemberUser = (userId, id = topicId) => {
+    setReportDraft({ targetType: 'user', targetId: userId, topicId: id });
+    setReportReason('other'); setReportDetails('');
+  };
+  const blockMemberUser = userId => showAppAlert('Block this participant?', 'They cannot send private requests or messages, and their group posts will appear as “Message hidden” for you.', [
+    { text: 'Cancel', style: 'cancel' },
+    { text: 'Block', style: 'destructive', onPress: () => { void changeBlock(userId, true); } },
+  ]);
+  const blockIncomingDm = dm => showAppAlert('Block this account?', 'They will not be able to contact you privately, and their group posts will be hidden for you.', [
+    { text: 'Cancel', style: 'cancel' },
+    { text: 'Block', style: 'destructive', onPress: () => { void changeBlock(dm.requester, true); } },
+  ]);
+  const changeBlock = async (userId, blocked) => {
+    if (!userId || userId === actor) return false;
+    return perform({ type: blocked ? 'blockUser' : 'unblockUser', data: { userId } }, () => {
+      setLocalBlockMap(previous => {
+        const current = previous[actor] || [];
+        const next = blocked ? [...new Set([...current, userId])] : current.filter(id => id !== userId);
+        return { ...previous, [actor]: next };
+      });
+      setBlockedUsers(previous => blocked ? [...new Set([...previous, userId])] : previous.filter(id => id !== userId));
+    });
+  };
+  const reviewReport = async (reportId, outcome) => perform({ type: 'resolveReport', data: { reportId, outcome } }, () => {
+    const report = localReports.find(item => item.id === reportId);
+    const reviewerId = moderatorId || moderationPolicy.DEMO_REVIEWERS[0].id;
+    if (outcome === 'remove-content' && report?.topicId) setTopics(previous => previous.flatMap(item => {
+      if (report.targetType === 'conversation' && item.id === report.topicId) return [];
+      if (report.targetType === 'message' && item.id === report.topicId)
+        return [{ ...item, messages: item.messages.filter(message => message.id !== report.targetId) }];
+      return [item];
+    }));
+    if (outcome === 'restrict-user' && report) {
+      const targetId = report.targetType === 'user' ? report.targetId
+        : storedTopics.find(item => item.id === report.topicId)?.messages?.find(message => message.id === report.targetId)?.author;
+      if (targetId) setLocalRestrictedActors(previous => previous.includes(targetId) ? previous : [...previous, targetId]);
+      if (targetId === actor) setAccountRestricted(true);
+    }
+    const updateReports = previous => previous.map(item => item.id === reportId ? { ...item,
+      status: outcome === 'dismiss' ? 'dismissed' : 'actioned', reviewedAt: Date.now() + offset,
+      triageStatus: 'resolved', reviewTargetMet: Date.now() + offset <= (item.reviewDueAt || (item.createdAt + (item.responseTargetHours || moderationPolicy.reportTargetHours(item.reason)) * moderationPolicy.HOUR_MS)),
+      reviewedBy: reviewerId,
+      actions: [...(item.actions || []), { outcome, reviewedBy: reviewerId, createdAt: Date.now() + offset }] } : item);
+    setLocalReports(updateReports);
+    setModerationQueue(updateReports);
+    setReportHistory(updateReports);
+  });
+  const submitAppeal = async details => {
+    const appeal = { id: 'appeal-' + randomId(), details: String(details || '').trim().slice(0, 500) };
+    const ok = await perform({ type: 'appealRestriction', data: appeal }, () => {
+      const createdAt = Date.now() + offset;
+      const saved = { ...appeal, ...moderationPolicy.appealSchedule(createdAt), actor, createdAt, status: 'open', actions: [] };
+      setLocalAppeals(previous => [...previous, saved]);
+      setAppealHistory(previous => [...previous, saved]);
+      if (actor === 'a') setModerationQueue(previous => [...previous, { ...saved, queueType: 'appeal' }]);
+    });
+    if (ok) showAppAlert('Appeal sent', `Demo target: initial appeal review within ${moderationPolicy.DEMO_RESPONSE_TARGETS.appealHours} hours. This is not a live response promise. Your posting restriction remains active during review.`);
+    return ok;
+  };
+  const reviewAppeal = async (appealId, outcome) => perform({ type: 'resolveAppeal', data: { appealId, outcome } }, () => {
+    const reviewerId = moderatorId || moderationPolicy.DEMO_REVIEWERS[0].id;
+    const updateAppeals = previous => previous.map(item => item.id === appealId ? { ...item,
+      status: outcome === 'restore' ? 'restored' : 'upheld', triageStatus: 'resolved', reviewedAt: Date.now() + offset,
+      reviewTargetMet: Date.now() + offset <= (item.reviewDueAt || (item.createdAt + (item.responseTargetHours || moderationPolicy.DEMO_RESPONSE_TARGETS.appealHours) * moderationPolicy.HOUR_MS)),
+      reviewedBy: reviewerId,
+      actions: [...(item.actions || []), { outcome, reviewedBy: reviewerId, createdAt: Date.now() + offset }] } : item);
+    const appeal = localAppeals.find(item => item.id === appealId);
+    if (outcome === 'restore' && appeal) {
+      setLocalRestrictedActors(previous => previous.filter(id => id !== appeal.actor));
+      if (appeal.actor === actor) setAccountRestricted(false);
+    }
+    setLocalAppeals(updateAppeals);
+    setModerationQueue(updateAppeals);
+    setAppealHistory(updateAppeals);
+  });
+  const openPublicAccountDeletion = async () => {
+    const url = publicAccountDeletionUrl();
+    if (!url) {
+      showAppAlert('Public request page unavailable', 'Set EXPO_PUBLIC_ACCOUNT_DELETION_URL to the public account-deletion page before using this link.');
+      return;
+    }
+    try { await Linking.openURL(url); }
+    catch { showAppAlert('Could not open the request page', 'Open the public account-deletion page in a web browser.'); }
+  };
+  const openPublicPrivacy = async () => {
+    const url = publicPrivacyUrl();
+    if (!url) {
+      showAppAlert('Public privacy page unavailable', 'The /privacy page is served by the Netlify site. Deploy it before launch or set EXPO_PUBLIC_PRIVACY_URL for native builds.');
+      return;
+    }
+    try { await Linking.openURL(url); }
+    catch { showAppAlert('Could not open the privacy page', 'Open the public privacy page in a web browser.'); }
+  };
+  const deleteCurrentAccount = () => showAppAlert(personId ? 'Delete this account?' : 'Delete guest data?',
+    personId
+      ? 'This permanently removes this pilot account’s profile, messages, private chats, membership, and linked app records, including the local age-eligibility result. You will be signed out.'
+      : 'This permanently removes this guest session’s messages, memberships, private chats, linked app records, and local age-eligibility result. The app will create a fresh guest session afterward.', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Review deletion', onPress: () => showAppAlert('Confirm permanent deletion',
+        'Active account or guest-session data will be removed. The pilot has no configured legal-retention exception, processing window for external requests, or backup-expiry schedule; these must be decided and published before launch.', [
+          { text: 'Cancel', style: 'cancel' },
+          { text: personId ? 'Delete account' : 'Delete guest data', style: 'destructive', onPress: async () => {
+            const deletedActor = actor;
+            const deleteLocalState = () => {
+              const localState = {
+                revision: 0, topics: storedTopics, verified, profiles, readPositions: chatReadPositions,
+                ruleAcceptances: Object.fromEntries(localAcceptedActors.map(id => [id, { version: COMMUNITY_RULES_VERSION }])),
+                blocks: localBlockMap, reports: localReports, appeals: localAppeals,
+                restrictedUsers: Object.fromEntries(localRestrictedActors.map(id => [id, true])),
+              };
+              const next = onlineStateTools.applyAction(localState, { type: 'deleteAccount', actor: deletedActor }, Date.now() + offset);
+              setTopics(next.topics);
+              setVerified(next.verified);
+              setProfiles(next.profiles);
+              setChatReadPositions(next.readPositions);
+              setLocalAcceptedActors(Object.keys(next.ruleAcceptances || {}));
+              setLocalRestrictedActors(Object.keys(next.restrictedUsers || {}));
+              setLocalBlockMap(next.blocks || {});
+              setLocalReports(next.reports || []);
+              setLocalAppeals(next.appeals || []);
+            };
+            const ok = await perform({ type: 'deleteAccount' }, deleteLocalState);
+            if (!ok) return;
+            const remainingProfiles = { ...profiles };
+            delete remainingProfiles[deletedActor];
+            const remainingReadPositions = Object.fromEntries(Object.entries(chatReadPositions)
+              .filter(([key]) => !key.startsWith(deletedActor + ':')));
+            const cacheCleared = sync.clearAccountData(deletedActor);
+            const accountCleared = saveAccountId(null);
+            const ageEligibilityCleared = clearAgeEligibility();
+            saveProfiles(remainingProfiles);
+            saveChatReadPositions(remainingReadPositions);
+            setProfiles(remainingProfiles);
+            setChatReadPositions(remainingReadPositions);
+            setPersonId(null);
+            setModeratorAuth(null); setModeratorId(null); setIsModerator(false);
+            setRulesAccepted(false); setBlockedUsers([]); setReportHistory([]); setAppealHistory([]);
+            setModerationQueue([]); setAccountRestricted(false); setTopicId(null); setDmSelectedId(null);
+            setPendingDmRecipient(null); setPendingJoinRequest(null); setWebSelectedSetting(null);
+            setScreen('ageGate');
+            showAppAlert(accountCleared && cacheCleared && ageEligibilityCleared ? (personId ? 'Account deleted' : 'Guest data deleted') : 'Data deleted from the pilot service',
+              accountCleared && cacheCleared && ageEligibilityCleared
+                ? personId ? 'The active pilot account data was removed. This device was signed out and will ask for age eligibility again.' : 'The guest session data was removed. This device will ask for age eligibility again.'
+                : 'The data was removed from the pilot service, but this device could not clear every saved item. Clear the app’s local storage before using it again.');
+          } },
+        ]) },
+    ]);
+  const submitReportForMessage = (target, reason, details) => reportContent({ ...target, topicId: target.topicId || topicId }, reason, details);
 
   useEffect(() => {
     const refreshInterval = !syncEnabled || ['chat', 'vote', 'result'].includes(screen) ? 1000 : 15000;
@@ -222,6 +494,19 @@ export default function App() {
     if (!syncEnabled) return;
     setProfiles(previous => ({ [actor]: previous[actor] || loadProfiles()[actor] || { visibility: 'private' } }));
   }, [actor]);
+  useEffect(() => { if (!syncEnabled) setIsModerator(personId === 'a'); }, [personId]);
+  useEffect(() => {
+    if (syncEnabled) return;
+    setRulesAccepted(localAcceptedActors.includes(actor));
+    setAccountRestricted(localRestrictedActors.includes(actor));
+    setBlockedUsers(localBlockMap[actor] || []);
+    setReportHistory(localReports.filter(report => report.reporter === actor));
+    setAppealHistory(localAppeals.filter(appeal => appeal.actor === actor));
+    setModerationQueue(actor === 'a' ? [
+      ...localReports.map(report => ({ ...report, queueType: 'report' })),
+      ...localAppeals.map(appeal => ({ ...appeal, queueType: 'appeal' })),
+    ] : []);
+  }, [actor, localAcceptedActors, localRestrictedActors, localBlockMap, localReports, localAppeals, isModerator]);
   useEffect(() => {
     saveProfiles(syncEnabled ? { [actor]: profiles[actor] || { visibility: 'private' } } : profiles);
   }, [profiles, actor]);
@@ -270,7 +555,8 @@ export default function App() {
 
   const perform = async (action, local) => {
     if (!syncEnabled) { local(); return true; }
-    const result = await sync.send({ ...action, actor, position });
+    const needsLocation = ['create', 'requestJoin', 'join'].includes(action.type);
+    const result = await sync.send({ ...action, actor, ...(needsLocation ? { position } : {}) });
     if (!result.ok) {
       const imageMissing = action.type === 'send' && action.data?.imageId && /image not found/i.test(result.error || '');
       const staleDeletionService = ['deleteConversation', 'startKeepOpenVote'].includes(action.type) && /unknown action/i.test(result.error || '');
@@ -325,6 +611,10 @@ export default function App() {
     }
   };
   const commit = async data => {
+    if (!rulesAccepted) { requestRulesAcceptance(); return; }
+    if (accountRestricted) { showAppAlert('Posting unavailable', 'This account cannot post while a moderation restriction is active.'); return; }
+    const contentCheck = inspectTextContent([data.title, ...(Array.isArray(data.tags) ? data.tags : [])].join(' '));
+    if (!contentCheck.allowed) { showAppAlert('Content filter', contentCheck.message); return; }
     if (!position || !data.point || distance(position, data.point) > CREATE_RADIUS_METERS) {
       showAppAlert('Outside your 1 km creation radius', 'Choose a conversation location within 1 km of your current location.'); return;
     }
@@ -344,6 +634,8 @@ export default function App() {
   };
   const publish = data => {
     if (!current) { signIn('create'); return; }
+    if (!rulesAccepted) { requestRulesAcceptance(); return; }
+    if (accountRestricted) { showAppAlert('Posting unavailable', 'This account cannot post while a moderation restriction is active.'); return; }
     if (data.audience !== 'Everyone' && data.audience !== current.audience) {
       showAppAlert('Audience restriction', 'Choose an audience that matches your demo account.'); return;
     }
@@ -353,6 +645,10 @@ export default function App() {
     commit(data);
   };
   const send = async payload => {
+    if (!rulesAccepted) { requestRulesAcceptance(); return false; }
+    if (accountRestricted) { showAppAlert('Posting unavailable', 'This account cannot post while a moderation restriction is active.'); return false; }
+    const contentCheck = inspectTextContent(payload.text, { scope: topic?.kind === 'dm' ? 'private' : 'public' });
+    if (!contentCheck.allowed) { showAppAlert('Content filter', contentCheck.message); return false; }
     if (topic?.kind !== 'dm' && topic?.admin !== actor && mentionTools.containsAllMention(payload.text)) {
       showAppAlert('Mention everyone', 'Only the conversation admin can use @all.'); return false;
     }
@@ -390,8 +686,12 @@ export default function App() {
     { text: 'Cancel', style: 'cancel' },
     { text: 'Delete', style: 'destructive', onPress: () => { void removeMessage(id); } },
   ]);
-  const reactToChatMessage = (id, emoji) => update(t => t.closed || !t.members.includes(actor) ? t
-    : reactToMessage(t, id, actor, emoji, Date.now() + offset), { type: 'react', data: { id, emoji } });
+  const reactToChatMessage = (id, emoji) => {
+    if (!rulesAccepted) { requestRulesAcceptance(); return false; }
+    if (accountRestricted) { showAppAlert('Posting unavailable', 'This account cannot post while a moderation restriction is active.'); return false; }
+    return update(t => t.closed || !t.members.includes(actor) ? t
+      : reactToMessage(t, id, actor, emoji, Date.now() + offset), { type: 'react', data: { id, emoji } });
+  };
   const beginDm = recipient => {
     if (!recipient || recipient === actor) return;
     if (!personId) {
@@ -399,6 +699,10 @@ export default function App() {
         { text: 'Cancel', style: 'cancel' },
         { text: 'Sign in', onPress: () => signIn(screen) },
       ]);
+      return;
+    }
+    if (blockedUsers.includes(recipient)) {
+      showAppAlert('User blocked', 'Unblock this user in Settings before sending a message request.');
       return;
     }
     const existing = topics.find(item => item.kind === 'dm' &&
@@ -420,6 +724,9 @@ export default function App() {
     setScreen('dm-compose');
   };
   const startDm = async (recipient, text) => {
+    if (!rulesAccepted) { requestRulesAcceptance(); return false; }
+    const contentCheck = inspectTextContent(text, { scope: 'private' });
+    if (!contentCheck.allowed) { showAppAlert('Content filter', contentCheck.message); return false; }
     const id = 'dm-' + randomId();
     const timestamp = Date.now() + offset;
     const created = createDmRequest(actor, recipient, id, text, timestamp);
@@ -488,6 +795,7 @@ export default function App() {
   const handleHardwareBack = () => {
     const handlers = [...pageBackHandlers.current.values()];
     if (handlers.length) { handlers[handlers.length - 1](); return true; }
+    if (screen === 'ageGate' || screen === 'ageBlocked') return false;
     if (screen === 'map' || screen === 'conversations') return false;
     if (screen === 'chat') {
       if (topic?.kind === 'dm') setScreen('dms');
@@ -508,25 +816,32 @@ export default function App() {
   }, [screen, topic?.kind, topic?.closed, verifyOrigin]);
   const mobileLayout = Platform.OS !== 'web' || windowWidth <= 560;
   const desktopWeb = Platform.OS === 'web' && windowWidth >= 900;
-  const showWebRail = desktopWeb && !['welcome', 'signin', 'signup', 'code', 'signedIn', 'verifyIntro', 'verifyDocs', 'verifyPrompt', 'verifySuccess'].includes(screen);
+  const showWebRail = desktopWeb && !['ageGate', 'ageBlocked', 'welcome', 'signin', 'signup', 'code', 'signedIn', 'verifyIntro', 'verifyDocs', 'verifyPrompt', 'verifySuccess'].includes(screen);
   let content;
+  if (screen === 'ageGate' || screen === 'ageBlocked') content = <AgeEligibilityScreen c={c} initiallyBlocked={screen === 'ageBlocked'}
+    onContinue={() => {
+      if (!saveAgeEligibility('eligible')) {
+        showAppAlert('Could not save age eligibility', 'Your eligibility result could not be saved on this device. Try again before continuing.'); return;
+      }
+      setScreen(personId ? 'map' : 'welcome');
+    }} onBlocked={() => { saveAgeEligibility('blocked'); setScreen('ageBlocked'); }} />;
   if (screen === 'welcome') content = <WelcomeScreen c={c} onGuest={() => setScreen('map')}
     onSignIn={() => signIn('map')} onSignUp={() => { authOrigin.current = 'welcome'; setDestination('map'); setScreen('signup'); }} />;
   if (screen === 'map') content = <MapScreen c={c} topics={visible} position={position} mobileLayout={mobileLayout}
-    actor={actor} readPositions={chatReadPositions}
+    actor={actor} readPositions={chatReadPositions} blockedUsers={blockedUsers}
     now={now} playback={settings} syncStatus={sync.status}
     onProfile={() => { setWebSelectedSetting(null); setScreen('profile'); }} onCreate={create}
-    onOpen={id => open(id, mobileLayout ? 'map' : 'conversations')} onLocate={locate} />;
+    onOpen={id => open(id, 'map')} onLocate={locate} />;
   if (screen === 'dms') content = <DmInboxScreen c={c} actor={actor} dms={topics.filter(item => item.kind === 'dm')}
     mobileLayout={mobileLayout}
-    readPositions={chatReadPositions} folder={dmFolder} onFolderChange={setDmFolder} onMarkRequestsRead={markDmRequestsRead} selectedId={dmSelectedId}
-    onBack={map} onResolve={resolveDm} onOpen={openDm} />;
+    readPositions={chatReadPositions} blockedUsers={blockedUsers} folder={dmFolder} onFolderChange={setDmFolder} onMarkRequestsRead={markDmRequestsRead} selectedId={dmSelectedId}
+    onBack={map} onResolve={resolveDm} onOpen={openDm} onReport={reportIncomingDm} onBlock={blockIncomingDm} />;
   if (screen === 'dm-compose' && pendingDmRecipient) content = <DmRequestComposeScreen c={c} mobileLayout={mobileLayout} recipientId={pendingDmRecipient}
     onBack={() => setScreen(dmOrigin.current)} onSend={text => startDm(pendingDmRecipient, text)} />;
   if (screen === 'dm-pending' && topic?.kind === 'dm') content = <DmPendingScreen c={c} mobileLayout={mobileLayout} topic={topic} actor={actor}
     onBack={backFromDm} syncStatus={sync.status} />;
   if (screen === 'conversations') content = <ConversationListScreen c={c}
-    actor={actor} readPositions={chatReadPositions}
+    actor={actor} readPositions={chatReadPositions} blockedUsers={blockedUsers}
     topics={visible.slice().sort((a, b) => b.updatedAt - a.updatedAt)}
     onBack={map} onOpen={id => open(id, 'conversations')} onCreate={create} />;
   if (['signin', 'signup', 'code', 'signedIn'].includes(screen)) content = <AuthFlow c={c} mode={screen}
@@ -546,17 +861,44 @@ export default function App() {
   </>;
   if (screen === 'profile') content = <Profile c={c} back={map} person={current} theme={theme} settings={settings} photo={profilePhoto}
     profileVisibility={ownProfile.visibility} onToggleProfileVisibility={toggleProfileVisibility}
+    blockedUsers={blockedUsers} reportHistory={reportHistory} appealHistory={appealHistory}
+    accountRestricted={accountRestricted} isModerator={isModerator} moderatorId={moderatorId}
     onEditPhoto={current ? editProfilePhoto : () => signIn('profile')}
-    onDetail={d => { if (!current) { signIn('profile'); return; } setDetail(d); setWebSelectedSetting(d); setScreen('detail'); }} onSignIn={() => signIn('profile')}
+    onDetail={d => { if (!current && !['Support', 'Account deletion', 'Blocked users', 'Report history', 'Appeal history', 'Appeal posting restriction', 'Safety contact', 'Privacy information', 'Community rules', 'Child safety standards', 'Moderator access'].includes(d)) { signIn('profile'); return; }
+      setDetail(d); setWebSelectedSetting(d); setScreen('detail'); }} onSignIn={() => signIn('profile')}
     onSignOut={() => { saveAccountId(null); setPersonId(null); map(); }}
     onVerify={() => {
-      if (current?.verified) { setDetail('Identity verification'); setWebSelectedSetting('Identity verification'); setScreen('detail'); }
+      if (current?.verified) { setDetail('Restricted-topic check'); setWebSelectedSetting('Restricted-topic check'); setScreen('detail'); }
       else { setPending(null); setVerifyOrigin('profile'); setScreen('verifyIntro'); }
     }} onAdvance={advance} />;
   if (screen === 'detail') content = <SettingsDetail c={c} detail={detail} back={() => { if (desktopWeb) setWebSelectedSetting(null); setScreen('profile'); }} theme={theme} setTheme={setTheme}
-    settings={settings} setSettings={setSettings} onReset={() => { setPosition(CAMPUS); map(); }} />;
+    settings={settings} setSettings={setSettings} onReset={() => { setPosition(CAMPUS); map(); }}
+    blockedUsers={blockedUsers} reportHistory={reportHistory} appealHistory={appealHistory} moderationQueue={moderationQueue}
+    isModerator={isModerator} moderatorId={moderatorId} accountRestricted={accountRestricted} safetyContact={SAFETY_CONTACT}
+    childSafetyContact={CHILD_SAFETY_CONTACT}
+    safetyContactIsDemo={SAFETY_CONTACT_IS_DEMO} childSafetyContactIsDemo={CHILD_SAFETY_CONTACT_IS_DEMO}
+    accountDeletionContact={ACCOUNT_DELETION_CONTACT} accountDeletionContactIsDemo={ACCOUNT_DELETION_CONTACT_IS_DEMO}
+    privacyContact={PRIVACY_CONTACT} privacyContactIsDemo={PRIVACY_CONTACT_IS_DEMO} onOpenPrivacy={openPublicPrivacy}
+    hasAccount={Boolean(current)} onOpenPublicDeletion={openPublicAccountDeletion} onDeleteAccount={deleteCurrentAccount}
+    onModeratorSignIn={async (staffId, token) => {
+      const result = await sync.authenticateModerator(staffId, token);
+      if (result.ok) {
+        setModeratorAuth({ staffId: result.moderatorId, token });
+        setModeratorId(result.moderatorId);
+        setIsModerator(true);
+      }
+      return result;
+    }}
+    onModeratorSignOut={() => {
+      setModeratorAuth(null); setModeratorId(null); setIsModerator(false); setModerationQueue([]);
+    }}
+    onNavigate={value => { setDetail(value); setWebSelectedSetting(value); }}
+    onUnblockUser={userId => changeBlock(userId, false)} onReviewReport={reviewReport} onReviewAppeal={reviewAppeal}
+    onSubmitAppeal={submitAppeal} />;
   if (screen === 'chat' && topic) content = <Chat key={topic.id} c={c} mobileLayout={mobileLayout} topic={topic} personId={actor} now={now}
     profiles={profiles} acceptedDmPeerIds={acceptedDmPeerIds} profilePeople={people}
+    blockedUsers={blockedUsers} rulesAccepted={rulesAccepted} accountRestricted={accountRestricted} onNeedRules={requestRulesAcceptance}
+    onReport={submitReportForMessage} onBlockUser={userId => changeBlock(userId, !blockedUsers.includes(userId))}
     isDirectMessage={topic.kind === 'dm'} onRequestDm={topic.kind === 'dm' ? undefined : beginDm}
     onRemoveMember={topic.kind === 'dm' ? undefined : id => update(t => t.admin === actor && id !== actor ? removeMember(t, id, true) : t, { type: 'remove', data: { id } })}
     back={topic.kind === 'dm' ? backFromDm : () => setScreen(conversationReturn.current)} onSend={send}
@@ -573,6 +915,8 @@ export default function App() {
   if (screen === 'members' && topic) content = <Members c={c} mobileLayout={mobileLayout} topic={topic} personId={actor} back={chat} onLeave={leave}
     onVote={() => { voteOrigin.current = 'members'; setScreen('vote'); }} onDeleteConversation={scheduleConversationDeletion}
     onRequestDm={topic.kind === 'dm' ? undefined : beginDm}
+    blockedUsers={blockedUsers} onReportUser={reportMemberUser}
+    onBlockUser={userId => blockedUsers.includes(userId) ? changeBlock(userId, false) : blockMemberUser(userId)}
     people={people.filter(p => eligible(p, topic))}
     onRemove={id => update(t => t.admin === actor && id !== actor ? removeMember(t, id, true) : t, { type: 'remove', data: { id } })}
     onAdd={id => update(t => t.admin === actor && eligible(people.find(p => p.id === id), t) ? join(t, id, true) : t, { type: 'add', data: { id } })} />;
@@ -595,7 +939,7 @@ export default function App() {
     content = <View style={{ flex: 1, minWidth: 0, minHeight: 0, flexDirection: 'row', backgroundColor: c.bg }}>
       <View style={{ width: Math.min(390, Math.max(310, windowWidth * .29)), flexShrink: 0,
         minHeight: 0, borderRightWidth: 1, borderRightColor: c.line }}>
-        <ConversationListScreen c={c} actor={actor} readPositions={chatReadPositions}
+        <ConversationListScreen c={c} actor={actor} readPositions={chatReadPositions} blockedUsers={blockedUsers}
           topics={visible.slice().sort((a, b) => b.updatedAt - a.updatedAt)} onBack={map}
           onOpen={id => open(id, 'conversations')} onCreate={create} compact selectedId={screen === 'chat' ? topic?.id : null} />
       </View>
@@ -613,9 +957,9 @@ export default function App() {
       </T>
     </View>;
     const leftPane = <DmInboxScreen c={c} mobileLayout={mobileLayout} actor={actor} dms={topics.filter(item => item.kind === 'dm')}
-      readPositions={chatReadPositions} folder={dmFolder} onFolderChange={setDmFolder} onMarkRequestsRead={markDmRequestsRead}
+      readPositions={chatReadPositions} blockedUsers={blockedUsers} folder={dmFolder} onFolderChange={setDmFolder} onMarkRequestsRead={markDmRequestsRead}
       selectedId={screen === 'chat' || screen === 'dm-pending' ? topic?.id : dmSelectedId}
-      onBack={map} onResolve={resolveDm} onOpen={openDm} />;
+      onBack={map} onResolve={resolveDm} onOpen={openDm} onReport={reportIncomingDm} onBlock={blockIncomingDm} />;
     content = <View style={{ flex: 1, minWidth: 0, minHeight: 0, flexDirection: 'row', backgroundColor: c.bg }}>
       {leftPane}<View style={{ flex: 1, minWidth: 0, minHeight: 0, position: 'relative' }}>{rightPane}</View>
     </View>;
@@ -624,7 +968,7 @@ export default function App() {
   if (desktopProfileSplit) {
     const selectedSetting = webSelectedSetting;
     const selectSetting = value => {
-      if (!current && value !== 'Profile') {
+      if (!current && value !== 'Profile' && !['Support', 'Account deletion', 'Blocked users', 'Report history', 'Appeal history', 'Appeal posting restriction', 'Safety contact', 'Privacy information', 'Community rules', 'Child safety standards', 'Moderator access'].includes(value)) {
         setWebSelectedSetting(null);
         signIn('profile');
         return;
@@ -645,7 +989,8 @@ export default function App() {
     </View> : <View style={{ flex: 1, width: '100%', maxWidth: 1080, minWidth: 0, minHeight: 0 }}>{content}</View>;
     content = <View className="web-settings-layout" style={{ flex: 1, minWidth: 0, minHeight: 0, flexDirection: 'row', backgroundColor: c.bg }}>
       <WebSettingsScrollbarStyles />
-      <WebSettingsRail c={c} person={current} selected={selectedSetting} onSelect={selectSetting} />
+      <WebSettingsRail c={c} person={current} selected={selectedSetting} onSelect={selectSetting} isModerator={isModerator}
+        accountRestricted={accountRestricted} />
       <View style={{ flex: 1, minWidth: 0, minHeight: 0, alignItems: 'center' }}>{rightPane}</View>
     </View>;
   }
@@ -673,5 +1018,32 @@ export default function App() {
       </View>
     </View>
     <AppDialog c={c} />
+    {reportDraft && <Sheet c={c} onDismiss={() => setReportDraft(null)}>
+      <T c={c} size={20} weight="bold">Report participant</T>
+      <Note c={c}>Choose the closest reason. You can add context for the pilot moderation team.</Note>
+      <Wrap>{[
+        ['harassment', 'Harassment'], ['threats', 'Threats'], ['targeted-violence', 'Targeted violence'], ['sexual-content', 'Sexual content'],
+        ['child-safety', 'Child safety'], ['personal-information', 'Private info'], ['spam', 'Spam'], ['other', 'Other'],
+      ].map(([id, label]) => <Chip key={id} c={c} label={label} active={reportReason === id} onPress={() => setReportReason(id)} />)}</Wrap>
+      <TextInput value={reportDetails} onChangeText={setReportDetails} maxLength={500} multiline
+        placeholder="Add details (optional)" placeholderTextColor={c.muted} accessibilityLabel="Optional report details"
+        style={{ minHeight: 84, maxHeight: 150, color: c.text, backgroundColor: c.bg, borderRadius: 16, padding: 13,
+          fontFamily: 'Poppins_400Regular', textAlignVertical: 'top' }} />
+      {reportReason === 'child-safety' && <Note c={c}>Do not download, copy, or forward suspected abuse material. Describe where you encountered it and include only the account, message, or conversation context needed for review. For immediate danger, contact local emergency services.</Note>}
+      <Action c={c} label="Submit report" onPress={async () => {
+        const submitted = await reportContent(reportDraft, reportReason, reportDetails);
+        if (submitted) setReportDraft(null);
+      }} />
+      <Action c={c} secondary label="Cancel" onPress={() => setReportDraft(null)} />
+    </Sheet>}
+    {rulesPromptOpen && <Sheet c={c} onDismiss={() => setRulesPromptOpen(false)}>
+      <T c={c} size={20} weight="bold">Community rules</T>
+      <Note c={c}>Before posting, uploading a profile photo, or sending a message request, agree to keep komment safe for everyone.</Note>
+      <Note c={c}>No harassment, threats, targeted calls for violence, sexual exploitation, non-consensual intimate content, child endangerment, sharing someone’s private information, impersonation, or spam. Child sexual abuse and exploitation (CSAE), including child sexual abuse material (CSAM), is prohibited.</Note>
+      <Note c={c}>Use Report for harmful content and Block to stop private contact. Reports may be reviewed by the pilot moderation team.</Note>
+      <Note c={c}>Rules version {COMMUNITY_RULES_VERSION}. You can review the rules again from Privacy & safety.</Note>
+      <Action c={c} label="Accept and continue" onPress={() => { void acceptCommunityRules(); }} />
+      <Action c={c} secondary label="Not now" onPress={() => setRulesPromptOpen(false)} />
+    </Sheet>}
   </SafeAreaView></SafeAreaProvider></BackNavigation.Provider>;
 }

@@ -18,10 +18,11 @@ function mentionTargets(topic, text = '', replyTo, actor) {
   return [...targets];
 }
 
-function hasUnreadMention(topic, actor, readPosition) {
+function hasUnreadMention(topic, actor, readPosition, blockedUsers = []) {
   if (!actor || topic.kind === 'dm') return false;
   const lastRead = topic.messages.findIndex(message => message.id === readPosition?.messageId);
-  return topic.messages.slice(lastRead + 1).some(message => message.author !== actor && message.mentionIds?.includes(actor));
+  return topic.messages.slice(lastRead + 1).some(message => message.author !== actor &&
+    !blockedUsers.includes(message.author) && message.mentionIds?.includes(actor));
 }
 
 module.exports = { mentionTargets, hasUnreadMention, containsAllMention };

@@ -14,7 +14,15 @@ function getConfig() {
   const syncToken = process.env.KOMMENT_SYNC_TOKEN || '';
   if (!supabaseUrl || !supabaseKey || !syncToken)
     throw new Error('Staging API is missing SUPABASE_URL, a server-only Supabase key, or KOMMENT_SYNC_TOKEN.');
-  return { supabaseUrl, supabaseKey, syncToken };
+  let moderatorTokens = {};
+  try {
+    const parsed = JSON.parse(process.env.KOMMENT_MODERATOR_TOKENS || '{}');
+    if (parsed && !Array.isArray(parsed) && typeof parsed === 'object')
+      moderatorTokens = Object.fromEntries(Object.entries(parsed).filter(([id, token]) =>
+        /^[A-Za-z0-9._-]{1,64}$/.test(id) && typeof token === 'string' && token.length >= 32));
+  } catch { /* Invalid staff configuration safely disables staff authentication. */ }
+  const moderationMode = process.env.KOMMENT_MODERATION_MODE === 'secure' ? 'secure' : 'demo';
+  return { supabaseUrl, supabaseKey, syncToken, moderatorTokens, moderationMode };
 }
 
 function json(statusCode, body, headers = {}) {
@@ -102,7 +110,12 @@ async function compareAndSwap(config, row, state) {
 }
 
 function normalizeStoredState(state, now = Date.now()) {
-  let next = migrateLegacyBoundaryTopic(state);
+  const hasSafetyState = state.profiles && state.readPositions && state.ruleAcceptances && state.blocks &&
+    Array.isArray(state.reports) && Array.isArray(state.appeals) && state.restrictedUsers;
+  let next = hasSafetyState ? state : { ...state, profiles: state.profiles || {}, readPositions: state.readPositions || {},
+    ruleAcceptances: state.ruleAcceptances || {}, blocks: state.blocks || {}, reports: state.reports || [], appeals: state.appeals || [],
+    restrictedUsers: state.restrictedUsers || {} };
+  next = migrateLegacyBoundaryTopic(next);
   next = ensureHotGistConversation(next, now);
   next = ensureActiveMapDemoConversations(next, now);
   return advanceState(next, now);
@@ -120,11 +133,11 @@ async function readCurrentState(config) {
   throw new Error('Staging state changed repeatedly. Try again.');
 }
 
-async function updateState(config, action) {
+async function updateState(config, action, moderatorId = null) {
   for (let attempt = 0; attempt < 6; attempt++) {
     const row = await ensureRow(config);
     const current = normalizeStoredState(row.state);
-    const next = applyAction(current, action);
+    const next = applyAction(current, action, Date.now(), { moderatorId });
     if (next === current) return current;
     const candidate = { ...next, revision: Math.max(Number(row.revision) + 1, Number(next.revision) || 0) };
     const saved = await compareAndSwap(config, row, candidate);
@@ -171,9 +184,21 @@ function authorized(request, expectedToken) {
   return actual.length === expected.length && timingSafeEqual(actual, expected);
 }
 
+function moderatorForRequest(request, config) {
+  const staffId = String(request.headers.get('x-komment-staff-id') || '').trim();
+  const suppliedToken = String(request.headers.get('x-komment-staff-token') || '');
+  const expectedToken = config.moderatorTokens[staffId];
+  if (!expectedToken || !suppliedToken) return null;
+  const expected = Buffer.from(expectedToken);
+  const supplied = Buffer.from(suppliedToken);
+  return expected.length === supplied.length && timingSafeEqual(expected, supplied) ? staffId : null;
+}
+
 async function removeOrphanedConversationMedia(config, before, after) {
   const beforeIds = new Set();
   const afterIds = new Set();
+  for (const profile of Object.values(before.profiles || {})) if (profile.photoId) beforeIds.add('images/' + profile.photoId);
+  for (const profile of Object.values(after.profiles || {})) if (profile.photoId) afterIds.add('images/' + profile.photoId);
   for (const topic of before.topics || []) for (const message of topic.messages || []) {
     if (message.imageId) beforeIds.add('images/' + message.imageId);
     if (message.uri?.startsWith('/voice/')) beforeIds.add('voice/' + message.uri.slice('/voice/'.length));
@@ -193,7 +218,7 @@ async function handle(request, params = {}) {
   const headers = {
     'Access-Control-Allow-Origin': '*',
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization, Range',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, Range, X-Komment-Staff-Id, X-Komment-Staff-Token',
     'Access-Control-Expose-Headers': 'Accept-Ranges, Content-Length, Content-Range',
     'Access-Control-Max-Age': '600',
   };
@@ -204,9 +229,12 @@ async function handle(request, params = {}) {
   try {
     const config = getConfig();
     if (protectedRoute && !authorized(request, config.syncToken)) return json(401, { error: 'Demo sync access denied.' }, headers);
+    const moderatorId = moderatorForRequest(request, config);
     if (route === '/state' && request.method === 'GET') {
       const state = await readCurrentState(config);
-      return json(200, stateForActor(state, url.searchParams.get('actor') || 'guest'), headers);
+      return json(200, stateForActor(state, url.searchParams.get('actor') || 'guest', {
+        moderatorId, allowDemoModerator: config.moderationMode !== 'secure',
+      }), headers);
     }
     if (route === '/actions' && request.method === 'POST') {
       const contentLength = Number(request.headers.get('content-length') || 0);
@@ -215,22 +243,29 @@ async function handle(request, params = {}) {
       if (Buffer.byteLength(raw) > MAX_ACTION_BYTES) return json(413, { error: 'Request is too large.' }, headers);
       let action;
       try { action = JSON.parse(raw); } catch { return json(400, { error: 'Invalid request.' }, headers); }
+      const moderationAction = ['resolveReport', 'resolveAppeal'].includes(action.type);
+      if (moderationAction && config.moderationMode === 'secure' && !moderatorId)
+        return json(403, { error: 'Authorized staff access is required for moderation actions.' }, headers);
+      const safeAction = { ...action };
+      delete safeAction.moderatorId;
       const before = await readCurrentState(config);
-      if (action.type === 'send' && action.data?.voiceId) {
-        if (!isVoiceId(action.data.voiceId)) throw new Error('Voice note not found.');
-        if (!await signedDownload(config, 'voice', action.data.voiceId)) throw new Error('Voice note not found.');
+      if (safeAction.type === 'send' && safeAction.data?.voiceId) {
+        if (!isVoiceId(safeAction.data.voiceId)) throw new Error('Voice note not found.');
+        if (!await signedDownload(config, 'voice', safeAction.data.voiceId)) throw new Error('Voice note not found.');
       }
-      if (action.type === 'send' && action.data?.imageId) {
-        if (!isImageId(action.data.imageId)) throw new Error('Image not found.');
-        if (!await signedDownload(config, 'image', action.data.imageId)) throw new Error('Image not found.');
+      if (safeAction.type === 'send' && safeAction.data?.imageId) {
+        if (!isImageId(safeAction.data.imageId)) throw new Error('Image not found.');
+        if (!await signedDownload(config, 'image', safeAction.data.imageId)) throw new Error('Image not found.');
       }
-      if (action.type === 'profileUpdate' && action.data?.photoId) {
-        if (!isImageId(action.data.photoId)) throw new Error('Profile image not found.');
-        if (!await signedDownload(config, 'image', action.data.photoId)) throw new Error('Profile image not found.');
+      if (safeAction.type === 'profileUpdate' && safeAction.data?.photoId) {
+        if (!isImageId(safeAction.data.photoId)) throw new Error('Profile image not found.');
+        if (!await signedDownload(config, 'image', safeAction.data.photoId)) throw new Error('Profile image not found.');
       }
-      const state = await updateState(config, action);
+      const state = await updateState(config, safeAction, moderationAction ? moderatorId : null);
       try { await removeOrphanedConversationMedia(config, before, state); } catch { /* successful state writes remain valid if cleanup is delayed */ }
-      return json(200, stateForActor(state, action.actor), headers);
+      return json(200, stateForActor(state, safeAction.actor, {
+        moderatorId, allowDemoModerator: config.moderationMode !== 'secure',
+      }), headers);
     }
     if (route === '/media-upload' && request.method === 'POST') {
       const raw = await request.text();
